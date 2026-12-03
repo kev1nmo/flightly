@@ -80,10 +80,12 @@ sup { font-size: 10px; color: var(--muted); margin-left: 1px; }
 .chip { font: inherit; font-size: 12.5px; padding: 4px 10px; border: 1px solid #c9d3e6; border-radius: 999px; background: #f3f6fc; color: var(--blue); cursor: pointer; }
 .chip:hover { background: #e3ebfa; }
 .sched > div { display: flex; align-items: center; }
-.week { display: inline-flex; gap: 4px; }
-.day { font: inherit; display: flex; flex-direction: column; align-items: center; width: 36px; padding: 3px 0; border-radius: 7px;
+.week { display: flex; gap: 4px; margin-top: 8px; align-items: stretch; }
+.day { font: inherit; display: flex; flex-direction: column; align-items: center; flex: 1; min-width: 0; padding: 3px 0; border-radius: 7px;
   border: 1px solid #e3e6ea; background: #f6f7f8; color: #b0b5bb; font-size: 10.5px; cursor: pointer; line-height: 1.2; }
 .day b { font-size: 13px; }
 .day.ok { background: #eaf0fb; border-color: #c9d3e6; color: var(--blue); }
 .day.sel { outline: 2px solid var(--blue); outline-offset: 1px; }
 .day:hover { filter: brightness(.96); }
+.nav { font: inherit; font-size: 18px; width: 22px; border: 0; background: none; color: var(--blue); cursor: pointer; padding: 0; }
+.nav:disabled { color: #d0d4da; cursor: default; }
