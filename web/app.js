@@ -163,6 +163,15 @@ function scheduleHtml(d, r, none, start) {
   }
   return h;
 }
+// each flight of a connection, with the wait between them:
+//   ATL 7:00 AM → LAX 8:40 AM · DL996
+//   4h 14m in Los Angeles
+//   LAX 12:55 PM → RNO 2:24 PM · DL3902
+function legsHtml(o) {
+  return `<div class="legs">${o.legs.map((l, k) =>
+    (k ? `<div class="wait">${dur(o.layovers_min[k - 1])} in ${esc(city(l.origin))}</div>` : "") +
+    `<div class="leg"><span>${esc(l.origin)} ${tm(l.dep_local)} → ${esc(l.dest)} ${tm(l.arr_local)}${plus(plusDays(l))}</span><span>${esc(l.flight_no)}</span></div>`).join("")}</div>`;
+}
 // one row: times on the left, duration on the right, details underneath
 const row = (cls, when, right, small) =>
   `<div class="row${cls}"><div class="line"><span class="when">${when}</span><span class="dur">${right}</span></div>${small ? `<div class="small">${small}</div>` : ""}</div>`;
@@ -220,7 +229,7 @@ function firstLeg(u) {
       `${ns.flights.length} nonstop flight${ns.flights.length > 1 ? "s" : ""} this day${left < ns.flights.length ? ` (${left} still to go)` : ""}`);
   }
   return u.feeders.slice(0, 3).map((o) => row(pastCls(o.dep_utc), span(tm(o.dep_local), tm(o.arr_local), plusDays(o)), dur(o.duration_min),
-    `to ${esc(u.gateway)} · ${o.legs.map((l) => esc(l.flight_no)).join(" + ")}`)).join("");
+    o.legs.length > 1 ? legsHtml(o) : `to ${esc(u.gateway)} · ${esc(o.legs[0].flight_no)}`)).join("");
 }
 
 // strip of 7 days: starts a few days before the chosen date (never before today)
@@ -259,7 +268,7 @@ function openPanel(d, start) {
       h += `<details class="grp" data-i="${i}"${i === 0 && !r.nonstops.length ? " open" : ""}>
         <summary><span class="t">via ${esc(g.via.map(city).join(" + "))}</span><span class="dur">${g.options_today} option${g.options_today > 1 ? "s" : ""} · from ${dur(g.fastest_min)}</span></summary>
         ${g.options.map((o) => row(pastCls(o.dep_utc), span(tm(o.dep_local), tm(o.arr_local), plusDays(o)), dur(o.duration_min),
-          `${o.legs.map((l) => esc(l.flight_no)).join(" + ")} · ${o.layovers_min.map((w, k) => `${dur(w)} in ${esc(o.via[k])}`).join(", ")}`)).join("")}
+          legsHtml(o))).join("")}
       </details>`;
     });
     // final leg runs but its time isn't known (e.g. some international flights)
