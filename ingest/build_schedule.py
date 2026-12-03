@@ -7,7 +7,7 @@
 """
 import math
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -75,6 +75,36 @@ def build_bts(con):
     return out, df
 
 
+def wrap(m):
+    """Minutes difference wrapped to -720..720."""
+    return (m + 720) % 1440 - 720
+
+
+def circ_median(times):
+    """Median time of day (minutes), correct around midnight (23:50 and 00:10 -> 00:00)."""
+    ms = [x.hour * 60 + x.minute for x in times]
+    ref = ms[0]
+    return round(sorted(ref + wrap(m - ref) for m in ms)[len(ms) // 2]) % 1440
+
+
+def weekly_days(deps, coverage, route_per_month):
+    """Which weekdays a tracked flight runs, from 2+ weeks of daily flight history.
+
+    Consistent sightings (each seen weekday caught in most weeks) = a real weekly pattern, so the
+    weekdays never seen are days it doesn't fly (e.g. Atlanta-Marrakesh Mon/Wed/Fri).
+    Spotty sightings (weak tracking where it departs/lands) can't show the pattern: assume daily if the
+    government data says the route is ~daily, else the days seen. Under 4 spotty sightings: a one-off."""
+    by_day = {x.date(): x.isoweekday() for x in deps}
+    seen = sorted(set(by_day.values()))
+    weeks = max(1.0, coverage / 7)
+    capture = len(by_day) / (len(seen) * weeks)
+    if capture >= 0.6 and len(by_day) >= 2:
+        return seen
+    if len(by_day) < 4:
+        return None
+    return list(range(1, 8)) if route_per_month >= 26 else seen
+
+
 def build_opensky(con, airports, covered):
     """Patterns from flight-tracking observations: OpenSky (if set up) and adsb.lol flight history."""
     osky = pd.read_sql("SELECT flight_no, origin, dest, first_seen, last_seen, 'opensky' AS src FROM opensky_obs", con)
@@ -99,17 +129,19 @@ def build_opensky(con, airports, covered):
         tz_o, tz_d = ZoneInfo(airports[o]["timezone"]), ZoneInfo(airports[d]["timezone"])
         deps = [datetime.fromtimestamp(t, timezone.utc).astimezone(tz_o) for t in g["first_seen"]]
         arrs = [datetime.fromtimestamp(t, timezone.utc).astimezone(tz_d) for t in g["last_seen"]]
-        dep_min = sorted(x.hour * 60 + x.minute for x in deps)[len(deps) // 2]
-        arr_min = sorted(x.hour * 60 + x.minute for x in arrs)[len(arrs) // 2]
+        dep_min, arr_min = circ_median(deps), circ_median(arrs)
+        # file each sighting under the day its usual departure is on: a 11:55 PM flight that left at
+        # 12:20 AM still belongs to the previous day
+        deps = [x - timedelta(minutes=wrap(x.hour * 60 + x.minute - dep_min)) for x in deps]
         dep_min = int(round(dep_min / 5) * 5) % 1440
         arr_min = int(round(arr_min / 5) * 5) % 1440
         block = int(sorted((g["last_seen"] - g["first_seen"]) / 60)[len(g) // 2])
         # A route Delta flies ~daily (per T-100) is assumed daily even if we've only seen it once
         seen_days = len({x.date() for x in deps})
         if coverage >= 14:
-            if seen_days < 2:
-                continue  # once in two weeks: a one-off, not a schedule
-            days = sorted({x.isoweekday() for x in deps})
+            days = weekly_days(deps, coverage, per_month.get((o, d), 0))
+            if not days:
+                continue
         elif per_month.get((o, d), 0) >= 26:
             days = list(range(1, 8))
         else:
