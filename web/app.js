@@ -71,6 +71,7 @@ async function load() {
   draw();
   const n = DATA.dests.filter((d) => d.kind === "nonstop").length;
   const off = DATA.dests.filter((d) => d.kind === "nonstop" && d.timed && !d.flights.length).length;
+  if (!$("#landing").hidden) fillDestList();
   $("#bar-info").textContent = `${n} nonstop · ${DATA.dests.length - n} with 1 stop${off ? ` · ${off} not flying this day` : ""}`;
 }
 
@@ -337,11 +338,59 @@ async function checkForNewData() {
   } catch { /* offline: keep what we have */ }
 }
 
+// ---------------- front page: "Where do you want to go?" ----------------
+const go = $("#go");
+function fillDestList() {
+  $("#dest-list").innerHTML = DATA.dests.map((d) => `<option value="${esc(d.city)} (${esc(d.iata)})">${esc(d.country !== "US" ? d.country_name : d.name)}</option>`).join("");
+}
+function findDests(text) {
+  const t = text.trim(), q = t.toLowerCase();
+  if (!q) return [];
+  const code = t.match(/\(([A-Za-z]{3})\)\s*$/)?.[1] || (t.length === 3 ? t : null);
+  if (code) { const d = DATA.dests.find((x) => x.iata === code.toUpperCase()); if (d) return [d]; }
+  const city = DATA.dests.filter((d) => d.city.toLowerCase() === q);
+  if (city.length) return city;
+  const country = DATA.dests.filter((d) => d.country !== "US" && (d.country_name || "").toLowerCase() === q);
+  if (country.length) return country;
+  const starts = DATA.dests.filter((d) => d.city.toLowerCase().startsWith(q) || d.name.toLowerCase().includes(q));
+  if (starts.length) return starts;
+  return DATA.dests.filter((d) => (d.country_name || "").toLowerCase().includes(q) || d.city.toLowerCase().includes(q));
+}
+function showDest(d) {
+  closeLanding();
+  map.fitBounds([[origin.lat, origin.lon], [d.lat, d.lon]], { paddingTopLeft: [40, 90], paddingBottomRight: [innerWidth > 700 ? 420 : 40, innerWidth > 700 ? 40 : innerHeight * 0.62], maxZoom: 6 });
+  openPanel(d);
+}
+go.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const from = resolveAirport(go.from.value);
+  if (from && from !== origin?.iata) { $("#bar").from.value = from; await load(); fillDestList(); }
+  const hits = findDests(go.to.value);
+  const box = $("#choices");
+  if (hits.length === 1) { box.innerHTML = ""; return showDest(hits[0]); }
+  if (!hits.length) { box.innerHTML = `<div class="msg">No Delta flights from ${esc(origin.city)} to "${esc(go.to.value)}". Try a city or airport code.</div>`; return; }
+  // several matches (e.g. a country): pick one, nonstops first
+  hits.sort((a, b) => (a.kind === b.kind ? (b.per_day || 0) - (a.per_day || 0) : a.kind === "nonstop" ? -1 : 1));
+  box.innerHTML = hits.slice(0, 8).map((d, i) => `<button class="pick" data-i="${i}"><b>${esc(d.city)}</b> ${esc(d.iata)}<span>${d.kind === "nonstop" ? "Nonstop" : "1 stop"}</span></button>`).join("");
+  box.querySelectorAll(".pick").forEach((b) => b.addEventListener("click", () => showDest(hits[+b.dataset.i])));
+});
+function closeLanding() { $("#landing").hidden = true; }
+function openLanding() {
+  userClose();
+  $("#landing").hidden = false; $("#choices").innerHTML = ""; go.to.value = "";
+  go.from.value = origin?.iata || "";
+  go.to.focus();
+}
+$("#skip").addEventListener("click", closeLanding);
+$("#home").addEventListener("click", openLanding);
+
 (async function boot() {
   $("#bar").from.value = localStorage.getItem("home") || "ATL";
   $("#bar").date.value = today();
   try { applyData(await fetchData()); } catch (e) { $("#bar-info").textContent = e.message; return; }
   await load();
+  go.from.value = origin.iata;
+  fillDestList();
   setInterval(checkForNewData, 15 * 60000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) checkForNewData(); });
 })();

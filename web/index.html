@@ -11,8 +11,23 @@
 <body>
 <div id="map"></div>
 
+<div id="landing">
+  <div class="card">
+    <div class="logo">Flightly</div>
+    <h1>Where do you want to go?</h1>
+    <form id="go" autocomplete="off">
+      <input name="to" list="dest-list" placeholder="City, airport or country" spellcheck="false" autofocus>
+      <button type="submit">Go</button>
+    </form>
+    <datalist id="dest-list"></datalist>
+    <div id="choices"></div>
+    <div class="from">Flying from <input name="from" form="go" list="airport-list" size="5" spellcheck="false"></div>
+    <button id="skip" type="button">Skip to map →</button>
+  </div>
+</div>
+
 <form id="bar">
-  <div class="brand">Flightly</div>
+  <button type="button" class="brand" id="home" title="Back to start">Flightly</button>
   <label><span>From</span><input name="from" list="airport-list" size="5" autocomplete="off" spellcheck="false"></label>
   <label><span>Date</span><input type="date" name="date"></label>
   <div id="bar-info"></div>
