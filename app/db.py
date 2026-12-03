@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS opensky_obs (
     PRIMARY KEY (icao24, first_seen)
 );
 
--- Live observations (adsb.lol) of Delta international flights near US gateways
+-- Observed Delta flights from adsb.lol's daily flight history (and earlier live sweeps)
 CREATE TABLE IF NOT EXISTS live_obs (
     callsign TEXT,
     flight_no TEXT,
@@ -61,8 +61,17 @@ CREATE TABLE IF NOT EXISTS live_obs (
     obs_date TEXT,      -- UTC date of estimated gate departure
     dep_ts INTEGER,     -- estimated gate departure, unix UTC
     arr_ts INTEGER,     -- estimated gate arrival, unix UTC
-    kind TEXT,          -- dep | arr (which end we saw)
+    kind TEXT,          -- history (daily archive); dep | arr (earlier live sweeps)
     PRIMARY KEY (callsign, origin, dest, obs_date)
+);
+
+-- First half of a flight that was still in the air at midnight UTC (joined the next day)
+CREATE TABLE IF NOT EXISTS history_partial (
+    hex TEXT,
+    callsign TEXT,
+    origin TEXT,
+    dep_ts INTEGER,
+    PRIMARY KEY (hex, callsign)
 );
 
 -- T-100 segment data (monthly, per route, Delta / Endeavor)

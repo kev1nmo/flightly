@@ -18,6 +18,7 @@ from app.db import DATA_DIR, SCHEMA, connect, set_meta  # noqa: E402
 
 WINDOW_DAYS = 28
 MANUAL_CSV = DATA_DIR / "manual_flights.csv"
+ANNOUNCED_CSV = Path(__file__).resolve().parent.parent / "announced_routes.csv"
 MANUAL_HEADER = "flight_no,origin,dest,dep_local,arr_local,days_of_week,operator,block_minutes\n"
 
 
@@ -75,7 +76,7 @@ def build_bts(con):
 
 
 def build_opensky(con, airports, covered):
-    """Patterns from flight-tracking observations: OpenSky (if set up) and the live adsb.lol collector."""
+    """Patterns from flight-tracking observations: OpenSky (if set up) and adsb.lol flight history."""
     osky = pd.read_sql("SELECT flight_no, origin, dest, first_seen, last_seen, 'opensky' AS src FROM opensky_obs", con)
     live = pd.read_sql("SELECT flight_no, origin, dest, dep_ts AS first_seen, arr_ts AS last_seen, 'live' AS src "
                        "FROM live_obs WHERE arr_ts IS NOT NULL", con)
@@ -179,6 +180,18 @@ def build_routes(con):
         aircraft = ", ".join(ac.get(c, c) for c in by_ac.index[:3])
         rows.append((o, d, float(deps), last, float(lg["distance"].iloc[0]),
                      None if ramp is None else round(ramp), aircraft, ",".join(sorted(set(lg["carrier"]))), seasonal))
+    # New routes Delta announced after the T-100 data ends (announced_routes.csv)
+    have = {(r[0], r[1]) for r in rows}
+    coords = {r[0]: (r[1], r[2]) for r in con.execute("SELECT iata, lat, lon FROM airports")}
+    if ANNOUNCED_CSV.exists():
+        ann = pd.read_csv(ANNOUNCED_CSV, comment="#", dtype=str, keep_default_na=False)
+        for r in ann.itertuples():
+            if (r.origin, r.dest) in have or r.origin not in coords or r.dest not in coords:
+                continue
+            (la, lo), (lb, lob) = coords[r.origin], coords[r.dest]
+            rows.append((r.origin, r.dest, round(float(r.per_week) * 30 / 7, 1), f"since {r.since}",
+                         round(haversine_mi(la, lo, lb, lob)), float(r.block_minutes) if r.block_minutes else None,
+                         r.aircraft, "DL", 0))
     con.executemany("INSERT INTO routes VALUES (?,?,?,?,?,?,?,?,?)", rows)
     return len(rows)
 

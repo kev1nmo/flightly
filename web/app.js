@@ -106,7 +106,10 @@ function t12(hhmm) {  // "19:35" -> "7:35 PM"
 const tm = (local) => t12(local.slice(11, 16));          // "2026-12-03 19:35" -> "7:35 PM"
 const dur = (m) => (m == null ? "?" : m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(Math.round(m % 60)).padStart(2, "0")}m`);
 const nextDay = (o) => ((new Date(o.arr_local.slice(0, 10)) - new Date(o.dep_local.slice(0, 10))) / 864e5 ? " (next day)" : "");
-const per = (perDay, perMonth) => (perDay >= 1 ? `about ${Math.round(perDay)} a day` : `about ${Math.round(perMonth)} a month`);
+const per = (perDay, perMonth) => (perDay >= 1 ? `about ${Math.round(perDay)} a day`
+  : perMonth >= 4 ? `about ${Math.round(perMonth * 7 / 30)} a week` : `about ${Math.round(perMonth)} a month`);
+const newRoute = (period) => (period?.startsWith("since ")
+  ? ` New route, flying since ${new Date(period.slice(6) + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}.` : "");
 function laterText(n) {
   if (n === 0) return `<span class="tag bad">last one today</span>`;
   return `<span class="tag ${n >= 3 ? "good" : "mid"}">${n} more after this</span>`;
@@ -127,7 +130,7 @@ function tipHtml(d) {
     return `<div class="tip">${head}<b>${d.flights.length} nonstop flight${d.flights.length > 1 ? "s" : ""}</b> · ${dur(d.duration_min)} each${rows}${d.flights.length > 12 ? `<div>+${d.flights.length - 12} more</div>` : ""}<div class="sub">Click for other ways to get there</div></div>`;
   }
   if (d.kind === "nonstop") {
-    const what = d.timed ? "No nonstop on this date." : `Nonstop, ${per(d.per_day, d.flights_per_month)} · ${dur(d.duration_min)}<br>Departure time unknown`;
+    const what = d.timed ? "No nonstop on this date." : `Nonstop, ${per(d.per_day, d.flights_per_month)} · ${dur(d.duration_min)}<br>Departure time unknown${d.period?.startsWith("since") ? "<br>New route" : ""}`;
     return `<div class="tip">${head}${what}<div class="sub">Click for more</div></div>`;
   }
   const c = destCache.get(d.iata);
@@ -186,10 +189,10 @@ async function openPanel(d) {
     for (const it of r.nonstops) {
       const l = it.legs[0];
       h += `<div class="row2${pastCls(l.dep_utc)}"><span class="when">${tm(l.dep_local)} → ${tm(l.arr_local)}</span>${nextDay(it)} ${laterText(l.backups_later_today)}
-        <div class="small">${esc(l.flight_no)} · ${dur(l.block_minutes)}${l.ontime_pct != null ? ` · on time ${Math.round(l.ontime_pct)}% of the time` : ""}${l.source.includes("live") ? " · time seen by live flight tracking (approximate)" : ""}</div></div>`;
+        <div class="small">${esc(l.flight_no)} · ${dur(l.block_minutes)}${l.ontime_pct != null ? ` · on time ${Math.round(l.ontime_pct)}% of the time` : ""}${l.source.includes("live") ? " · time learned from flight tracking (approximate)" : ""}</div></div>`;
     }
   } else if (d.kind === "nonstop" && !d.timed) {
-    h += `<h3>Nonstop</h3><div>Delta flies here nonstop, ${per(d.per_day, d.flights_per_month)} (${dur(d.duration_min)}), but <b>the departure time isn't known</b>. Check the Delta app.</div>`;
+    h += `<h3>Nonstop</h3><div>Delta flies here nonstop, ${per(d.per_day, d.flights_per_month)} (${dur(d.duration_min)}), but <b>the departure time isn't known yet</b>. Check the Delta app.${newRoute(d.period)}</div>`;
   }
 
   // alternatives
@@ -263,7 +266,7 @@ function applyData(data) {
     .map((a) => `<option value="${esc(a.iata)}">${esc(a.city)} · ${esc(a.name)}</option>`).join("");
   const mon = (ym) => (ym ? new Date(ym.slice(0, 7) + "-15").toLocaleDateString(undefined, { month: "long", year: "numeric" }) : "?");
   const src = mon(data.meta.bts_window?.split("..")[1]);
-  DATA_NOTE = `US flight times come from Delta's ${src} schedule, the newest public data; international times are learned from live flight tracking. Routes rarely change, but times can shift 15-30 minutes. Always check the Delta app before you go.`;
+  DATA_NOTE = `US flight times come from Delta's ${src} schedule, the newest public data; international and newer flights are learned from flight tracking (updated daily). Routes rarely change, but times can shift 15-30 minutes. Always check the Delta app before you go.`;
   const showNote = () => { $("#data-note").textContent = `Updated ${ago(GENERATED_AT)}. US times based on Delta's ${src} schedule, so check the Delta app.`; };
   showNote();
   clearInterval(applyData.t); applyData.t = setInterval(showNote, 60000);

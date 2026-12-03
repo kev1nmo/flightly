@@ -40,16 +40,20 @@ jobs:
           key: raw-none
           restore-keys: raw-
 
-      - name: Restore live flight observations (data branch)
+      - name: Restore observed flights (data branch)
         run: |
           mkdir -p state
-          if git fetch -q origin data:data; then git show data:live_obs.csv > state/live_obs.csv; else echo "no data branch yet"; fi
+          if git fetch -q origin data:data; then
+            git show data:live_obs.csv > state/live_obs.csv
+            for f in partial.csv history_last_day.txt; do git show data:$f > state/$f 2>/dev/null || rm -f state/$f; done
+          else echo "no data branch yet"; fi
 
-      - name: Update data (public data + live tracking)
+      - name: Update data (public data + yesterday's flight history)
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           OPENSKY_CLIENT_ID: ${{ secrets.OPENSKY_CLIENT_ID }}
           OPENSKY_CLIENT_SECRET: ${{ secrets.OPENSKY_CLIENT_SECRET }}
-        run: python ingest/ci_update.py --live-minutes ${{ github.event_name == 'schedule' && '20' || '5' }}
+        run: python ingest/ci_update.py
 
       - name: Cache downloaded public data
         uses: actions/cache/save@v4
@@ -58,14 +62,14 @@ jobs:
           key: raw-${{ hashFiles('data/raw/**') }}
         continue-on-error: true
 
-      - name: Save live flight observations (data branch)
+      - name: Save observed flights (data branch)
         run: |
           cd state
           git init -q -b data
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add live_obs.csv
-          git commit -qm "Live flight observations $(date -u +%FT%TZ)"
+          git add live_obs.csv partial.csv history_last_day.txt 2>/dev/null || git add live_obs.csv partial.csv
+          git commit -qm "Observed flights $(date -u +%FT%TZ)"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data:data
 
       - name: Assemble site

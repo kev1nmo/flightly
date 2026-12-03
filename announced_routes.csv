@@ -1,0 +1,5 @@
+# New Delta routes launched after the latest government (T-100) data. Route only: no departure times.
+# Remove a line once T-100 includes the route. per_week = flights per week in each direction.
+origin,dest,per_week,block_minutes,aircraft,since,source
+ATL,RUH,3,775,Airbus A350-900,2026-10-23,https://news.delta.com/delta-begin-first-nonstop-flight-riyadh-saudi-arabia
+RUH,ATL,3,,Airbus A350-900,2026-10-23,https://news.delta.com/delta-begin-first-nonstop-flight-riyadh-saudi-arabia

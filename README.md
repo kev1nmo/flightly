@@ -17,9 +17,10 @@ A GitHub Actions job (`.github/workflows/update.yml`) runs every hour:
    - **BTS On-Time (Marketing Carrier)**: every Delta-sold US domestic flight with scheduled times. Monthly, ~2 months behind.
    - **BTS T-100 Segment**: which routes Delta flies (incl. international) and how often. No times. ~4 months behind.
    - **OurAirports** + timezonefinder: airports, coordinates, time zones.
-2. Watches live Delta planes for ~20 minutes using **adsb.lol** (free, no account) and the community
-   callsign route list (**vradarserver/standing-data**), to learn international departure times
-   (e.g. Atlanta–Quito). Observations are kept on the `data` branch and build up over days.
+2. Reads yesterday's **adsb.lol** flight history (public daily archive, CC0): every tracked Delta
+   flight, where it took off and landed, and when. This fills in international times (e.g. Atlanta-Quito)
+   and routes newer than the government data. Observations are kept on the `data` branch (45 days).
+   - `announced_routes.csv`: brand-new routes (e.g. Atlanta-Riyadh) shown before any flight is seen.
 3. Rebuilds the schedule, writes `data.json`, and republishes the site on GitHub Pages.
 
 The page always loads the newest `data.json` and shows when it was last updated.

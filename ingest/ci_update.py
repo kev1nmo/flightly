@@ -1,72 +1,80 @@
-"""Hourly job run by GitHub Actions (.github/workflows/update.yml).
+"""Scheduled job run by GitHub Actions (.github/workflows/update.yml).
 
 1. Rebuild the database from public data (downloads only what's new; raw files are cached).
-2. Restore live observations kept on the `data` branch, watch live Delta flights for N minutes.
-3. Save live observations back, rebuild schedules, export site/data.json.
+2. Restore observed flights kept on the `data` branch, add any new days of adsb.lol flight history.
+3. Save observed flights back, rebuild schedules, export site/data.json.
 """
 import argparse
 import csv
+import os
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.db import connect  # noqa: E402
-from ingest import airports, bts, build_schedule, export_static, live, opensky, t100  # noqa: E402
+from ingest import airports, bts, build_schedule, export_static, history, opensky, t100  # noqa: E402
 
-COLS = ["callsign", "flight_no", "origin", "dest", "obs_date", "dep_ts", "arr_ts", "kind"]
 KEEP_DAYS = 45
+TABLES = {
+    "live_obs.csv": ("live_obs", ["callsign", "flight_no", "origin", "dest", "obs_date", "dep_ts", "arr_ts", "kind"]),
+    "partial.csv": ("history_partial", ["hex", "callsign", "origin", "dep_ts"]),
+}
 
 
-def load_live(path):
+def load_table(table, cols, path):
     if not path.exists():
         return 0
     con = connect()
     with open(path) as f:
-        rows = [tuple(r[c] or None for c in COLS) for r in csv.DictReader(f)]
-    con.executemany("INSERT OR IGNORE INTO live_obs VALUES (?,?,?,?,?,?,?,?)", rows)
+        rows = [tuple(r[c] or None for c in cols) for r in csv.DictReader(f)]
+    con.executemany(f"INSERT OR IGNORE INTO {table} VALUES ({','.join('?' * len(cols))})", rows)
     con.commit()
     return len(rows)
 
 
-def save_live(path):
+def save_table(table, cols, path):
     con = connect()
-    cutoff = int(time.time()) - KEEP_DAYS * 86400
-    rows = con.execute("SELECT * FROM live_obs WHERE dep_ts >= ? ORDER BY dep_ts", (cutoff,)).fetchall()
+    where = f" WHERE dep_ts >= {int(time.time()) - KEEP_DAYS * 86400}" if table == "live_obs" else ""
+    rows = con.execute(f"SELECT {','.join(cols)} FROM {table}{where}").fetchall()
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(COLS)
+        w.writerow(cols)
         w.writerows([tuple(r) for r in rows])
     return len(rows)
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--state", default="state/live_obs.csv")
+    ap.add_argument("--state", default="state", help="folder with saved observations (data branch)")
     ap.add_argument("--out", default="site/data.json")
-    ap.add_argument("--live-minutes", type=float, default=20)
     a = ap.parse_args()
     state = Path(a.state)
 
     airports.run()
     bts.run(2)
     t100.run()
-    print("live observations restored:", load_live(state))
+    for name, (table, cols) in TABLES.items():
+        print(f"restored {name}:", load_table(table, cols, state / name))
+    from app.db import get_meta, set_meta
+    last_file = state / "history_last_day.txt"
+    con = connect()
+    if last_file.exists():  # continue after the last archive day we processed
+        set_meta(con, "history_last_day", last_file.read_text().strip())
+    con.close()
     try:
         opensky.run(days=2)
     except Exception as e:
         print("opensky skipped:", e)
-    build_schedule.run()   # routes table needed by the live collector
-
-    c = live.Collector()
-    print("live: routes, gateways =", c.refresh())
-    end = time.time() + a.live_minutes * 60
-    while time.time() < end - 150:   # each sweep takes ~2 min
-        t0 = time.time()
-        print(f"live sweep: {c.poll()} new")
-        time.sleep(max(0, 240 - (time.time() - t0)))
-    print("live observations saved:", save_live(state))
+    history.run(token=os.environ.get("GITHUB_TOKEN"))
+    con = connect()
+    last = get_meta(con, "history_last_day")
+    con.close()
+    if last:
+        last_file.write_text(last + "\n")
+    for name, (table, cols) in TABLES.items():
+        print(f"saved {name}:", save_table(table, cols, state / name))
 
     build_schedule.run()
     export_static.run(Path(a.out))
