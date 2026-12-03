@@ -1,4 +1,4 @@
-// Delta Standby Map: hover a dot for flights, click for flights + alternative routes.
+// Flightly (Delta standby map): hover a dot for flights, click for flights + alternative routes.
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 

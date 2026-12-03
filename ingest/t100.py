@@ -37,7 +37,7 @@ def download(year, max_age_days=7):
     if path.exists() and (year < datetime.now().year - 1 or fetched_age_days(path) < max_age_days):
         return path
     s = requests.Session()
-    s.headers["User-Agent"] = "Mozilla/5.0 (personal flight-router)"
+    s.headers["User-Agent"] = "Mozilla/5.0 (personal flightly)"
     html = s.get(FORM_URL, timeout=120).text
 
     def hidden(n):

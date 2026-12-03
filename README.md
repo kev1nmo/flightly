@@ -1,4 +1,6 @@
-# Delta Standby Map
+# Flightly
+
+Delta standby map.
 
 A map of everywhere Delta flies from your airport, for flying standby.
 Delta-operated flights only, free public data only, no prices.

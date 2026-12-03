@@ -33,7 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.db import RAW_DIR, connect, fetched_age_days, get_meta, mark_fetched, set_meta  # noqa: E402
 
 GH = "https://api.github.com/repos/adsblol/globe_history_{year}/releases"
-UA = {"User-Agent": "flight-router (personal, non-commercial; github.com/kev1nmo/flight-router)"}
+UA = {"User-Agent": "flightly (personal, non-commercial; github.com/kev1nmo/flightly)"}
 TAXI_OUT_MIN, TAXI_IN_MIN = 15, 8
 LOW_FT = 4000            # a trace that starts/ends below this is at (or near) an airport
 MIN_ROUTE_NM = 100
