@@ -67,7 +67,10 @@ if __name__ == "__main__":
         opensky.run(days=2)
     except Exception as e:
         print("opensky skipped:", e)
-    history.run(token=os.environ.get("GITHUB_TOKEN"))
+    try:
+        history.run(token=os.environ.get("GITHUB_TOKEN"))
+    except Exception as e:  # never block the site update; the day is retried next hour
+        print("history skipped:", e)
     con = connect()
     last = get_meta(con, "history_last_day")
     con.close()

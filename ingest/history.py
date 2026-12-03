@@ -25,8 +25,12 @@ from pathlib import Path
 
 import requests
 
+socket_timeout = 120
+import socket  # noqa: E402
+socket.setdefaulttimeout(socket_timeout)  # a stalled download fails instead of hanging the job
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from app.db import RAW_DIR, connect, get_meta, set_meta  # noqa: E402
+from app.db import RAW_DIR, connect, fetched_age_days, get_meta, mark_fetched, set_meta  # noqa: E402
 
 GH = "https://api.github.com/repos/adsblol/globe_history_{year}/releases"
 UA = {"User-Agent": "flight-router (personal, non-commercial; github.com/kev1nmo/flight-router)"}
@@ -117,7 +121,7 @@ def legs_of(trace, base):
         if prev and not new_leg:
             gap = t - prev[0]
             low = (alt is not None and alt < 10000) or (prev[3] is not None and prev[3] < 10000)
-            if gap > 45 * 60 and low:              # long gap near the ground = a separate flight
+            if (gap > 45 * 60 and low) or gap > 3 * 3600:   # landed and took off again (unseen)
                 new_leg = True
         if cs and cs_counts and cs not in cs_counts and sum(cs_counts.values()) > 3:
             new_leg = True                         # callsign changed
@@ -134,8 +138,34 @@ def legs_of(trace, base):
     return legs
 
 
-def endpoints(pts, aps):
-    """Origin/dest airport and estimated gate times for a flight's points (None where unknown)."""
+GUESS_NM = 150          # tracking lost this close to a known route's airport, descending: assume that airport
+GUESS_MAX_FT = 15000
+CRUISE_KT = 420
+
+
+def merge_halves(legs, aps):
+    """Join consecutive pieces of one flight: same callsign, the first doesn't end near the ground,
+    the second doesn't start near it, and the gap could have been flown (<= 600 kt)."""
+    out = []
+    for cs, pts in legs:
+        if out and out[-1][0] == cs:
+            a, b = out[-1][1][-1], pts[0]
+            gap_h = max((b[0] - a[0]) / 3600, 1e-6)
+            if a[3] >= LOW_FT and b[3] >= LOW_FT and dist_nm(a[1], a[2], b[1], b[2]) / gap_h <= 600:
+                out[-1] = (cs, out[-1][1] + pts)
+                continue
+        out.append((cs, pts))
+    return out
+
+
+def endpoints(pts, aps, routes, day_start):
+    """Origin/dest airport and estimated gate times for a flight's points (None where unknown).
+
+    Coverage is thin over the Caribbean / Latin America / oceans, so a flight often vanishes before
+    landing (or appears after takeoff). If one end is a known airport and the plane was low (descending),
+    the other end is taken to be
+    the nearest airport Delta flies to from there (T-100 routes), if tracking stopped within GUESS_NM.
+    """
     airborne = [p for p in pts if p[3] > 200]
     if not airborne:
         return None
@@ -145,7 +175,89 @@ def endpoints(pts, aps):
     a0, a1 = airborne[0], airborne[-1]
     dep = a0[0] - (a0[3] / 1800) * 60 - TAXI_OUT_MIN * 60
     arr = a1[0] + (a1[3] / 1500) * 60 + TAXI_IN_MIN * 60
+    near_end = l[0] > day_start + 86400 - 900 and l[3] >= LOW_FT        # still flying at midnight UTC
+    near_start = f[0] < day_start + 900 and f[3] >= LOW_FT              # already flying at midnight UTC
+    if origin and not dest and not near_end and l[3] < GUESS_MAX_FT:
+        g = guess(l, origin, routes.get(("from", origin), ()), aps)
+        if g:
+            dest, nm = g
+            arr = l[0] + nm / CRUISE_KT * 3600 + (l[3] / 3000) * 60 + TAXI_IN_MIN * 60
+    elif dest and not origin and not near_start and f[3] < GUESS_MAX_FT:
+        g = guess(f, dest, routes.get(("to", dest), ()), aps)
+        if g:
+            origin, nm = g
+            dep = f[0] - nm / CRUISE_KT * 3600 - (f[3] / 3000) * 60 - TAXI_OUT_MIN * 60
     return origin, dest, dep, arr
+
+
+def guess(pt, known, candidates, aps):
+    """Nearest candidate airport to where tracking stopped, if the flight was most of the way there."""
+    best = None
+    for c in candidates:
+        if c in aps.pos and known in aps.pos:
+            d = dist_nm(pt[1], pt[2], *aps.pos[c])
+            total = dist_nm(*aps.pos[known], *aps.pos[c])
+            if d <= GUESS_NM and d <= 0.3 * total and (best is None or d < best[1]):
+                best = (c, d)
+    return best
+
+
+CALLSIGN_URL = "https://raw.githubusercontent.com/vradarserver/standing-data/main/routes/schema-01/D/DAL-all.csv"
+CALLSIGN_FILE = RAW_DIR / "dal_routes.csv"
+
+
+def callsign_routes(con, known):
+    """Community list of where each Delta callsign flies (vradarserver/standing-data), limited to
+    routes Delta actually flies (T-100). Used when tracking saw only one end of a flight."""
+    age = fetched_age_days(CALLSIGN_FILE)
+    if age is None or age > 7:
+        try:
+            r = requests.get(CALLSIGN_URL, headers=UA, timeout=60)
+            r.raise_for_status()
+            CALLSIGN_FILE.write_bytes(r.content)
+            mark_fetched(CALLSIGN_FILE)
+        except Exception as e:
+            print("callsign routes not refreshed:", e)
+    if not CALLSIGN_FILE.exists():
+        return {}
+    icao = {r[0]: r[1] for r in con.execute("SELECT icao, iata FROM airports WHERE icao != ''")}
+    out = {}
+    for row in csv.DictReader(io.StringIO(CALLSIGN_FILE.read_text(encoding="utf-8-sig"))):
+        codes = [icao.get(c) for c in row["AirportCodes"].split("-")]
+        for o, d in zip(codes, codes[1:]):
+            if o and d and d in known.get(("from", o), ()):
+                out.setdefault(row["Callsign"], []).append((o, d))
+    return out
+
+
+def on_path(pt, o, d, aps):
+    """True if pt lies roughly on the way from airport o to airport d."""
+    if o not in aps.pos or d not in aps.pos:
+        return False
+    od = dist_nm(*aps.pos[o], *aps.pos[d])
+    return dist_nm(*aps.pos[o], pt[1], pt[2]) + dist_nm(pt[1], pt[2], *aps.pos[d]) <= od * 1.15 + 50
+
+
+def fill_from_callsign(cs, pts, origin, dest, dep, arr, cs_routes, ramp, aps, day_start):
+    """Fill a missing end of a flight from the callsign's published route, if the track agrees."""
+    f, l = pts[0], pts[-1]
+    if origin and not dest and not (l[0] > day_start + 86400 - 900 and l[3] >= LOW_FT):
+        for o, d in cs_routes.get(cs, ()):
+            if o == origin and ramp.get((o, d)) and on_path(l, o, d, aps):
+                return origin, d, dep, dep + ramp[(o, d)] * 60
+    if dest and not origin and not (f[0] < day_start + 900 and f[3] >= LOW_FT):
+        for o, d in cs_routes.get(cs, ()):
+            if d == dest and ramp.get((o, d)) and on_path(f, o, d, aps):
+                return o, dest, arr - ramp[(o, d)] * 60, arr
+    return origin, dest, dep, arr
+
+
+def known_routes(con):
+    r = {}
+    for o, d in con.execute("SELECT DISTINCT origin, dest FROM t100"):
+        r.setdefault(("from", o), set()).add(d)
+        r.setdefault(("to", d), set()).add(o)
+    return r
 
 
 def process_day(day: date, token=None, limit_files=None):
@@ -155,6 +267,11 @@ def process_day(day: date, token=None, limit_files=None):
         return None
     aps = Airports()
     con = connect()
+    routes = known_routes(con)
+    cs_routes = callsign_routes(con, routes)
+    ramp = {(r[0], r[1]): r[2] for r in con.execute(
+        "SELECT origin, dest, sum(ramp_minutes)/sum(departures_performed) FROM t100 "
+        "WHERE departures_performed > 0 GROUP BY 1, 2")}
     partial = {(r[0], r[1]): (r[2], r[3]) for r in con.execute("SELECT * FROM history_partial")}
     day_start = datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp()
     new_partial, found, scanned, t0 = {}, 0, 0, time.time()
@@ -174,18 +291,23 @@ def process_day(day: date, token=None, limit_files=None):
                 continue
             j = json.loads(data)
             hexid = j.get("icao")
-            for cs, pts in legs_of(j["trace"], j["timestamp"]):
+            for cs, pts in merge_halves(legs_of(j["trace"], j["timestamp"]), aps):
                 if not cs.startswith("DAL") or not cs[3:].isdigit() or len(pts) < 5:
                     continue
-                ep = endpoints(pts, aps)
+                ep = endpoints(pts, aps, routes, day_start)
                 if not ep:
                     continue
                 origin, dest, dep, arr = ep
+                if bool(origin) != bool(dest):
+                    origin, dest, dep, arr = fill_from_callsign(cs, pts, origin, dest, dep, arr, cs_routes, ramp, aps, day_start)
                 if origin and not dest and pts[-1][0] > day_start + 86400 - 3600:
                     new_partial[(hexid, cs)] = (origin, int(dep))        # continues tomorrow
                     continue
-                if dest and not origin and pts[0][0] < day_start + 3600 and (hexid, cs) in partial:
+                if not origin and pts[0][0] < day_start + 3600 and (hexid, cs) in partial:
                     origin, dep = partial[(hexid, cs)]                   # second half of last night's flight
+                    if not dest:                                         # ...that also lost tracking
+                        origin, dest, dep, arr = fill_from_callsign(cs, pts, origin, None, dep, arr,
+                                                                    cs_routes, ramp, aps, day_start)
                 if not origin or not dest or origin == dest:
                     continue
                 if dist_nm(*aps.pos[origin], *aps.pos[dest]) < MIN_ROUTE_NM:
