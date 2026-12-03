@@ -258,7 +258,7 @@ function applyData(data) {
   Engine.load(data);
   const aps = Engine.airports();
   AIRPORTS = Object.fromEntries(aps.map((a) => [a.iata, a]));
-  $("#airport-list").innerHTML = aps.filter((a) => a.weight > 0)
+  $("#airport-list").innerHTML = aps.filter((a) => a.timed > 0)
     .map((a) => `<option value="${esc(a.iata)}">${esc(a.city)} · ${esc(a.name)}</option>`).join("");
   const showNote = () => { $("#data-note").textContent = `Updated ${ago(GENERATED_AT)}`; };
   showNote();

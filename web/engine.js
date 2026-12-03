@@ -65,7 +65,7 @@ const Engine = (() => {
   }
 
   function airports() {
-    return Object.values(AP).map((a) => ({ ...a, weight: nonstopDests(a.iata).size }));
+    return Object.values(AP).map((a) => ({ ...a, weight: nonstopDests(a.iata).size, timed: byOrigin.get(a.iata)?.length || 0 }));
   }
   const brief = (c) => AP[c] || { iata: c, city: c };
 
