@@ -21,6 +21,8 @@ A GitHub Actions job (`.github/workflows/update.yml`) runs every hour:
    flight, where it took off and landed, and when. This fills in international times (e.g. Atlanta-Quito)
    and routes newer than the government data. Observations are kept on the `data` branch (45 days).
    - `announced_routes.csv`: brand-new routes (e.g. Atlanta-Riyadh) shown before any flight is seen.
+   - Summer-only routes (flown last summer but not at this time last year) are hidden off-season;
+     winter routes appear from last year's same months.
 3. Rebuilds the schedule, writes `data.json`, and republishes the site on GitHub Pages.
 
 The page always loads the newest `data.json` and shows when it was last updated.

@@ -51,7 +51,7 @@ const Engine = (() => {
   function load(data) {
     AP = {};
     for (const [iata, [name, city, country, country_name, lat, lon, tz]] of Object.entries(data.airports))
-      AP[iata] = { iata, name, city, country, country_name, lat, lon, tz };
+      AP[iata] = { iata, name, city: (city || name).replace(/\s*\(.*?\)\s*/g, " ").split("/")[0].trim(), country, country_name, lat, lon, tz };
     PAT = data.patterns.map(([fn, o, d, dep, block, days, op, src, ontime]) =>
       ({ fn, o, d, dep, block, days: new Set([...days].map(Number)), daysStr: days, op, src, ontime }));
     byOrigin = new Map(); byRoute = new Map(); T100 = new Map(); t100ByOrigin = new Map();

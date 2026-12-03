@@ -2,7 +2,7 @@
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-let AIRPORTS = {}, DATA = null, origin = null, DATA_NOTE = "";
+let AIRPORTS = {}, DATA = null, origin = null;
 const destCache = new Map();
 
 let GENERATED_AT = null;
@@ -70,7 +70,7 @@ async function load() {
   closePanel();
   draw();
   const n = DATA.dests.filter((d) => d.kind === "nonstop").length;
-  $("#bar-info").textContent = `${n} places nonstop, ${DATA.dests.length - n} more with one stop. Hover a dot to see flights; click it for other ways to get there.`;
+  $("#bar-info").textContent = `${n} nonstop · ${DATA.dests.length - n} with 1 stop`;
 }
 
 function draw() {
@@ -95,136 +95,132 @@ function draw() {
 function updateLabels() { map.getZoom() >= 5 ? map.addLayer(labelLayer) : map.removeLayer(labelLayer); }
 map.on("zoomend", updateLabels);
 
-// ---------------- plain-language helpers ----------------
+// ---------------- formatting ----------------
 const isPast = (depUtc) => $("#bar").date.value === today() && new Date(depUtc) < new Date();
 const city = (code) => (code === origin?.iata ? origin.city : AIRPORTS[code]?.city) || code;
-const placeName = (d) => `${esc(d.city)}${d.country !== "US" ? ", " + esc(d.country_name) : ""} (${esc(d.iata)})`;
+const place = (d) => `${esc(d.city)}${d.country !== "US" && d.country_name !== d.city ? `, ${esc(d.country_name)}` : ""}`;
+
 function t12(hhmm) {  // "19:35" -> "7:35 PM"
   const [h, m] = hhmm.split(":").map(Number);
   return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
 }
-const tm = (local) => t12(local.slice(11, 16));          // "2026-12-03 19:35" -> "7:35 PM"
-const dur = (m) => (m == null ? "?" : m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(Math.round(m % 60)).padStart(2, "0")}m`);
-const nextDay = (o) => ((new Date(o.arr_local.slice(0, 10)) - new Date(o.dep_local.slice(0, 10))) / 864e5 ? " (next day)" : "");
-const per = (perDay, perMonth) => (perDay >= 1 ? `about ${Math.round(perDay)} a day`
-  : perMonth >= 4 ? `about ${Math.round(perMonth * 7 / 30)} a week` : `about ${Math.round(perMonth)} a month`);
-const newRoute = (period) => (period?.startsWith("since ")
-  ? ` New route, flying since ${new Date(period.slice(6) + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}.` : "");
-function laterText(n) {
-  if (n === 0) return `<span class="tag bad">last one today</span>`;
-  return `<span class="tag ${n >= 3 ? "good" : "mid"}">${n} more after this</span>`;
-}
-function chances(minPerDay) {
-  if (minPerDay >= 6) return `<span class="tag good">Backup chances: good</span>`;
-  if (minPerDay >= 3) return `<span class="tag mid">Backup chances: okay</span>`;
-  return `<span class="tag bad">Backup chances: low</span>`;
-}
+const tm = (local) => t12(local.slice(11, 16));
+const dur = (m) => (m == null ? "" : m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(Math.round(m % 60)).padStart(2, "0")}m`);
+const plusDays = (o) => Math.round((Date.parse(o.arr_local.slice(0, 10)) - Date.parse(o.dep_local.slice(0, 10))) / 864e5);
+const plus = (n) => (n > 0 ? `<sup>+${n}</sup>` : "");
+const span = (a, b, n) => `${a} → ${b}${plus(n)}`;
+const freq = (perDay, perMonth) => (perDay >= 1.5 ? `${Math.round(perDay)} a day` : perDay >= 0.9 ? "daily"
+  : perMonth >= 4 ? `${Math.round(perMonth * 7 / 30)} a week` : "a few a month");
 const pastCls = (u) => (isPast(u) ? " past" : "");
+const NOTE = "Times are estimates. Confirm in the Delta app.";
+// one row: times on the left, duration on the right, details underneath
+const row = (cls, when, right, small) =>
+  `<div class="row${cls}"><div class="line"><span class="when">${when}</span><span class="dur">${right}</span></div>${small ? `<div class="small">${small}</div>` : ""}</div>`;
 
 // ---------------- hover ----------------
 function tipHtml(d) {
-  const head = `<div class="h">${placeName(d)}</div>`;
+  const head = `<div class="h">${place(d)} <span class="code">${esc(d.iata)}</span></div>`;
+  let body;
   if (d.kind === "nonstop" && d.flights.length) {
-    const rows = d.flights.slice(0, 12).map((f) =>
-      `<div class="row${pastCls(f.dep_utc)}">${t12(f.dep)} → ${t12(f.arr)}${f.plus ? " (next day)" : ""}</div>`).join("");
-    return `<div class="tip">${head}<b>${d.flights.length} nonstop flight${d.flights.length > 1 ? "s" : ""}</b> · ${dur(d.duration_min)} each${rows}${d.flights.length > 12 ? `<div>+${d.flights.length - 12} more</div>` : ""}<div class="sub">Click for other ways to get there</div></div>`;
+    const fs = d.flights, shown = fs.slice(0, 6);
+    body = `<div class="k">Nonstop · ${dur(d.duration_min)}</div>` +
+      shown.map((f) => `<div class="tr${pastCls(f.dep_utc)}">${span(t12(f.dep), t12(f.arr), f.plus)}</div>`).join("") +
+      (fs.length > shown.length ? `<div class="more">+${fs.length - shown.length} more</div>` : "");
+  } else if (d.kind === "nonstop") {
+    body = d.timed ? `<div class="k">No nonstop this day</div>`
+      : `<div class="k">Nonstop · ${dur(d.duration_min)}</div><div class="tr">${freq(d.per_day, d.flights_per_month)}, time not known</div>`;
+  } else {
+    const c = destCache.get(d.iata);
+    const opts = c ? c.alternatives.flatMap((g) => g.options.slice(0, 2).map((o) => ({ o, g })))
+      .sort((a, b) => a.o.dep_utc.localeCompare(b.o.dep_utc)).slice(0, 5) : [];
+    body = `<div class="k">1 stop · via ${esc(d.hubs.slice(0, 2).map(city).join(" or "))}</div>` +
+      (opts.length ? opts.map(({ o }) => `<div class="tr${pastCls(o.dep_utc)}">${span(tm(o.dep_local), tm(o.arr_local), plusDays(o))} <span class="via">${esc(o.via.join(", "))}</span></div>`).join("")
+        : c && !c.alternatives.length ? `<div class="tr">No timed connection this day</div>` : "");
   }
-  if (d.kind === "nonstop") {
-    const what = d.timed ? "No nonstop on this date." : `Nonstop, ${per(d.per_day, d.flights_per_month)} · ${dur(d.duration_min)}<br>Departure time unknown${d.period?.startsWith("since") ? "<br>New route" : ""}`;
-    return `<div class="tip">${head}${what}<div class="sub">Click for more</div></div>`;
-  }
-  const c = destCache.get(d.iata);
-  let body = `<div>No nonstop. Change planes in ${esc(d.hubs.slice(0, 3).map(city).join(", "))}.</div><div class="sub">Loading times…</div>`;
-  if (c && !c.then) {
-    const byArr = new Map();   // one line per arrival time: later departure / fewer stops wins
-    for (const o of c.alternatives.flatMap((g) => g.options)) {
-      const cur = byArr.get(o.arr_utc);
-      if (!cur || o.stops < cur.stops || (o.stops === cur.stops && o.dep_utc > cur.dep_utc)) byArr.set(o.arr_utc, o);
-    }
-    const opts = [...byArr.values()].sort((a, b) => a.dep_utc.localeCompare(b.dep_utc)).slice(0, 8);
-    body = opts.length
-      ? `<b>No nonstop. ${opts.length} way${opts.length > 1 ? "s" : ""} with a connection:</b>` + opts.map((o) =>
-          `<div class="row${pastCls(o.dep_utc)}">${tm(o.dep_local)} → ${tm(o.arr_local)}${nextDay(o)}, via ${esc(o.via.map(city).join(" & "))}</div>`).join("")
-      : c.untimed.length ? `<div>Fly to ${esc(c.untimed.map((u) => city(u.gateway)).join(" or "))} first. The flight from there runs, but its time is unknown.</div>`
-      : "<div>No connection that works on this date.</div>";
-  }
-  return `<div class="tip">${head}${body}<div class="sub">Click for details</div></div>`;
+  return `<div class="tip">${head}${body}<div class="more">Click for details</div></div>`;
 }
 
 function hover(d, marker) {
   lineLayer.clearLayers();
   const style = { color: "#c01933", weight: 2, opacity: 0.8 };
   if (d.kind === "nonstop") drawPath(lineLayer, [origin.iata, d.iata], style);
-  else for (const h of d.hubs.slice(0, 3)) drawPath(lineLayer, [origin.iata, h, d.iata], { ...style, weight: 1.5, dashArray: "4 4" });
+  else for (const h of d.hubs.slice(0, 2)) drawPath(lineLayer, [origin.iata, h, d.iata], { ...style, weight: 1.5, dashArray: "4 4" });
   if (d.kind === "onestop" && !destCache.has(d.iata)) {
-    fetchDest(d.iata).then(() => { if (marker.isTooltipOpen()) marker.setTooltipContent(tipHtml(d)); }).catch(() => {});
+    fetchDest(d.iata);
+    if (marker.isTooltipOpen()) marker.setTooltipContent(tipHtml(d));
   }
 }
 
 function fetchDest(code) {
-  if (destCache.has(code)) return Promise.resolve(destCache.get(code));
-  const r = Engine.destination(origin.iata, code, $("#bar").date.value);
-  destCache.set(code, r);
-  return Promise.resolve(r);
+  if (!destCache.has(code)) destCache.set(code, Engine.destination(origin.iata, code, $("#bar").date.value));
+  return destCache.get(code);
 }
 
 // ---------------- click: panel ----------------
-async function openPanel(d) {
+// Getting to a connecting city whose onward flight has no known time: a summary if there's a nonstop,
+// otherwise the best ways there.
+function firstLeg(u) {
+  const ns = DATA.dests.find((x) => x.iata === u.gateway && x.kind === "nonstop");
+  if (ns?.flights.length) {
+    const left = ns.flights.filter((f) => !isPast(f.dep_utc)).length;
+    return row("", `${esc(origin.iata)} → ${esc(u.gateway)}`, dur(ns.duration_min),
+      `${ns.flights.length} nonstop flight${ns.flights.length > 1 ? "s" : ""} this day${left < ns.flights.length ? ` (${left} still to go)` : ""}`);
+  }
+  return u.feeders.slice(0, 3).map((o) => row(pastCls(o.dep_utc), span(tm(o.dep_local), tm(o.arr_local), plusDays(o)), dur(o.duration_min),
+    `to ${esc(u.gateway)} · ${o.legs.map((l) => esc(l.flight_no)).join(" + ")}`)).join("");
+}
+
+function openPanel(d) {
   const body = $("#panel-body");
   $("#panel").hidden = false;
-  body.innerHTML = `<h2>${esc(origin.city)} → ${esc(d.city)}</h2><div class="sub">Loading…</div>`;
-  let r;
-  try { r = await fetchDest(d.iata); } catch (e) { body.innerHTML = `<div class="bad">${esc(e.message)}</div>`; return; }
+  const r = fetchDest(d.iata);
   pinLayer.clearLayers();
-  for (const g of r.alternatives) drawPath(pinLayer, [origin.iata, ...g.via, d.iata], { color: "#0b3d91", weight: 1.5, opacity: 0.5, dashArray: "4 4" });
+  for (const g of r.alternatives) drawPath(pinLayer, [origin.iata, ...g.via, d.iata], { color: "#0b3d91", weight: 1.5, opacity: 0.45, dashArray: "4 4" });
   if (d.kind === "nonstop") drawPath(pinLayer, [origin.iata, d.iata], { color: "#0b3d91", weight: 3, opacity: 0.9 });
 
-  const dateTxt = new Date(r.date + "T12:00").toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
-  let h = `<h2>${esc(origin.city)} → ${esc(d.city)}</h2>
-    <div class="sub">${esc(origin.iata)} → ${esc(d.iata)}${d.country !== "US" ? ", " + esc(d.country_name) : ""} · ${esc(dateTxt)} · local times</div>`;
+  const dateTxt = new Date(r.date + "T12:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  let h = `<h2>${esc(origin.city)} → ${place(d)}</h2><div class="sub">${esc(origin.iata)} → ${esc(d.iata)} · ${esc(dateTxt)} · local times</div>`;
 
-  // nonstops
+  // Nonstop
   if (r.nonstops.length) {
-    h += `<h3>Nonstop flights (${r.nonstops.length})</h3>`;
+    h += `<h3>Nonstop <span>${r.nonstops.length} flight${r.nonstops.length > 1 ? "s" : ""}</span></h3>`;
     for (const it of r.nonstops) {
       const l = it.legs[0];
-      h += `<div class="row2${pastCls(l.dep_utc)}"><span class="when">${tm(l.dep_local)} → ${tm(l.arr_local)}</span>${nextDay(it)} ${laterText(l.backups_later_today)}
-        <div class="small">${esc(l.flight_no)} · ${dur(l.block_minutes)}${l.ontime_pct != null ? ` · on time ${Math.round(l.ontime_pct)}% of the time` : ""}${l.source.includes("live") ? " · time learned from flight tracking (approximate)" : ""}</div></div>`;
+      h += row(pastCls(l.dep_utc), span(tm(l.dep_local), tm(l.arr_local), plusDays(it)), dur(l.block_minutes), esc(l.flight_no));
     }
   } else if (d.kind === "nonstop" && !d.timed) {
-    h += `<h3>Nonstop</h3><div>Delta flies here nonstop, ${per(d.per_day, d.flights_per_month)} (${dur(d.duration_min)}), but <b>the departure time isn't known yet</b>. Check the Delta app.${newRoute(d.period)}</div>`;
+    const since = d.period?.startsWith("since ") ? ` · new since ${new Date(d.period.slice(6) + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : "";
+    h += `<h3>Nonstop</h3>` + row("", "Time not known", dur(d.duration_min), `${freq(d.per_day, d.flights_per_month)}${since}`);
   }
 
-  // alternatives
-  if (r.alternatives.length) {
-    h += `<h3>${r.nonstops.length ? "Other ways to get there" : "Ways to get there"}</h3>`;
+  // Connecting: one group per connecting city
+  const gw = r.untimed.filter((u) => !u.nonstop);
+  if (r.alternatives.length || gw.length) {
+    h += `<h3>${r.nonstops.length || (d.kind === "nonstop" && !d.timed) ? "Connecting" : "1 stop"}</h3>`;
     r.alternatives.forEach((g, i) => {
-      const cities = g.via.map(city).join(" and ");
-      h += `<details class="alt" data-i="${i}"${i === 0 && !r.nonstops.length ? " open" : ""}><summary>
-        <div class="t">Change planes in ${esc(cities)}</div>
-        <div class="sub">${g.options_today} time${g.options_today > 1 ? "s" : ""} today · fastest ${dur(g.fastest_min)} ${chances(Math.min(...g.leg_per_day))}</div></summary>
-        ${g.options.map((o) => `<div class="opt${pastCls(o.dep_utc)}"><span class="when">${tm(o.dep_local)} → ${tm(o.arr_local)}</span>${nextDay(o)} · ${dur(o.duration_min)}
-          <div class="small">${o.layovers_min.map((w, k) => `${dur(w)} wait in ${esc(city(o.via[k]))}`).join(", ")} · ${o.legs.map((l) => esc(l.flight_no)).join(" + ")}</div></div>`).join("")}
+      h += `<details class="grp" data-i="${i}"${i === 0 && !r.nonstops.length ? " open" : ""}>
+        <summary><span class="t">via ${esc(g.via.map(city).join(" + "))}</span><span class="dur">${g.options_today} option${g.options_today > 1 ? "s" : ""} · from ${dur(g.fastest_min)}</span></summary>
+        ${g.options.map((o) => row(pastCls(o.dep_utc), span(tm(o.dep_local), tm(o.arr_local), plusDays(o)), dur(o.duration_min),
+          `${o.legs.map((l) => esc(l.flight_no)).join(" + ")} · ${o.layovers_min.map((w, k) => `${dur(w)} in ${esc(o.via[k])}`).join(", ")}`)).join("")}
       </details>`;
     });
-  } else if (!r.untimed.length && !r.nonstops.length) {
-    h += `<h3>Ways to get there</h3><div class="sub">No Delta connection that works on this date.</div>`;
+    // final leg runs but its time isn't known (e.g. some international flights)
+    gw.forEach((u) => {
+      const f = u.final;
+      h += `<details class="grp"${!r.alternatives.length && u === gw[0] ? " open" : ""}>
+        <summary><span class="t">via ${esc(city(u.gateway))}</span><span class="dur">time not known</span></summary>
+        ${firstLeg(u)}
+        ${row("", `${esc(u.gateway)} → ${esc(d.iata)}`, dur(f.block_minutes), `${freq(f.per_day, f.departures_month)}, time not known`)}
+      </details>`;
+      drawPath(pinLayer, [origin.iata, u.gateway, d.iata], { color: "#e08a00", weight: 1.5, dashArray: "4 4" });
+    });
   }
-
-  // international legs without times
-  const gw = r.untimed.filter((u) => !u.nonstop);
-  for (const u of gw) {
-    const f = u.final;
-    h += `<h3>Fly to ${esc(city(u.gateway))} first</h3>
-      <div>Then Delta's ${esc(city(u.gateway))} → ${esc(d.city)} flight: ${per(f.per_day, f.departures_month)}, ${dur(f.block_minutes)}. <b>Its departure time isn't known</b>, so check the Delta app.</div>
-      ${u.feeders.map((o) => `<div class="row2${pastCls(o.dep_utc)}"><span class="when">${tm(o.dep_local)} → ${tm(o.arr_local)}</span>${nextDay(o)} to ${esc(city(u.gateway))}
-        <div class="small">${o.via.length ? "via " + esc(o.via.map(city).join(", ")) + " · " : "nonstop · "}${o.legs.map((l) => esc(l.flight_no)).join(" + ")}</div></div>`).join("")}`;
-    drawPath(pinLayer, [origin.iata, u.gateway, d.iata], { color: "#e08a00", weight: 1.5, dashArray: "4 4" });
-  }
-  h += `<div class="note">${esc(DATA_NOTE)}</div>`;
+  if (!r.nonstops.length && !r.alternatives.length && !r.untimed.length) h += `<div class="empty">No Delta flights found for this day.</div>`;
+  h += `<div class="note">${NOTE}</div>`;
   body.innerHTML = h;
+  body.scrollTop = 0;
 
-  body.querySelectorAll(".alt[data-i]").forEach((el) => {
+  body.querySelectorAll(".grp[data-i]").forEach((el) => {
     const g = r.alternatives[+el.dataset.i];
     el.addEventListener("mouseenter", () => { lineLayer.clearLayers(); drawPath(lineLayer, [origin.iata, ...g.via, d.iata], { color: "#c01933", weight: 3 }); });
     el.addEventListener("mouseleave", () => lineLayer.clearLayers());
@@ -264,10 +260,7 @@ function applyData(data) {
   AIRPORTS = Object.fromEntries(aps.map((a) => [a.iata, a]));
   $("#airport-list").innerHTML = aps.filter((a) => a.weight > 0)
     .map((a) => `<option value="${esc(a.iata)}">${esc(a.city)} · ${esc(a.name)}</option>`).join("");
-  const mon = (ym) => (ym ? new Date(ym.slice(0, 7) + "-15").toLocaleDateString(undefined, { month: "long", year: "numeric" }) : "?");
-  const src = mon(data.meta.bts_window?.split("..")[1]);
-  DATA_NOTE = `US flight times come from Delta's ${src} schedule, the newest public data; international and newer flights are learned from flight tracking (updated daily). Routes rarely change, but times can shift 15-30 minutes. Always check the Delta app before you go.`;
-  const showNote = () => { $("#data-note").textContent = `Updated ${ago(GENERATED_AT)}. US times based on Delta's ${src} schedule, so check the Delta app.`; };
+  const showNote = () => { $("#data-note").textContent = `Updated ${ago(GENERATED_AT)}`; };
   showNote();
   clearInterval(applyData.t); applyData.t = setInterval(showNote, 60000);
 }

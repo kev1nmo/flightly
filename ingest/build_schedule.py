@@ -90,6 +90,8 @@ def build_opensky(con, airports, covered):
     for (fn, o, d), g in df.groupby(["flight_no", "origin", "dest"]):
         if (fn, o, d) in covered or o not in airports or d not in airports:
             continue
+        if (o, d) not in per_month and g["first_seen"].map(lambda t: t // 86400).nunique() < 2:
+            continue  # route unknown to T-100 and seen only once: likely a charter or diversion
         tz_o, tz_d = ZoneInfo(airports[o]["timezone"]), ZoneInfo(airports[d]["timezone"])
         deps = [datetime.fromtimestamp(t, timezone.utc).astimezone(tz_o) for t in g["first_seen"]]
         arrs = [datetime.fromtimestamp(t, timezone.utc).astimezone(tz_d) for t in g["last_seen"]]
@@ -161,12 +163,17 @@ def build_routes(con):
         m = (today.month - 1 + k) % 12 + 1
         y = today.year - 1 + ((today.month - 1 + k) // 12)
         season.add(f"{y}-{m:02d}")
-    rows = []
+    season_start = min(season)
+    rows, off = [], set()
     for (o, d), g in t.groupby(["origin", "dest"]):
         last = g["period"].max()
+        in_season = g["period"].isin(season).any()
+        if last in recent and not in_season and (g["period"] < season_start).any():
+            off.add((o, d))  # flew before this time last year but not at this time of year: summer-only
+            continue
         if last in recent:
             seasonal = 0
-        elif g["period"].isin(season).any():
+        elif in_season:
             seasonal = 1
             last = g.loc[g["period"].isin(season), "period"].max()
         else:
@@ -193,6 +200,7 @@ def build_routes(con):
                          round(haversine_mi(la, lo, lb, lob)), float(r.block_minutes) if r.block_minutes else None,
                          r.aircraft, "DL", 0))
     con.executemany("INSERT INTO routes VALUES (?,?,?,?,?,?,?,?,?)", rows)
+    build_routes.off_season = off
     return len(rows)
 
 
@@ -212,6 +220,9 @@ def run():
         " operator, first_seen, last_seen, source, confidence, distance) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
         bts + osky + manual)
     nroutes = build_routes(con)
+    off = build_routes.off_season
+    con.executemany("DELETE FROM flights WHERE origin=? AND dest=? AND source='bts'", list(off))
+    print(f"Off-season (summer-only) routes hidden: {len(off)}")
     con.commit()
     set_meta(con, "built_at", datetime.now().isoformat(timespec="minutes"))
     print(f"Patterns: bts={len(bts)} opensky={len(osky)} manual={len(manual)}; T-100 routes={nroutes}")
