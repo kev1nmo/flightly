@@ -93,7 +93,8 @@ def weekly_days(deps, coverage, route_per_month):
     Consistent sightings (each seen weekday caught in most weeks) = a real weekly pattern, so the
     weekdays never seen are days it doesn't fly (e.g. Atlanta-Marrakesh Mon/Wed/Fri).
     Spotty sightings (weak tracking where it departs/lands) can't show the pattern: assume daily if the
-    government data says the route is ~daily, else the days seen. Under 4 spotty sightings: a one-off."""
+    government data says the route is ~daily (international only: US tracking is near-complete, so a
+    spotty US flight really is irregular), else the days seen. Under 4 spotty sightings: a one-off."""
     by_day = {x.date(): x.isoweekday() for x in deps}
     seen = sorted(set(by_day.values()))
     weeks = max(1.0, coverage / 7)
@@ -115,7 +116,8 @@ def build_opensky(con, airports, covered):
         return []
     per_month = {(r[0], r[1]): r[2] for r in con.execute("SELECT origin, dest, departures_month FROM routes")}
     # days of daily flight history we have; with 2+ weeks every weekday has been seen at least twice
-    coverage = con.execute("SELECT count(DISTINCT obs_date) FROM live_obs WHERE kind='history'").fetchone()[0]
+    coverage, cov_end = con.execute("SELECT count(DISTINCT obs_date), max(obs_date) FROM live_obs "
+                                    "WHERE kind='history'").fetchone()
     cutoff = df["first_seen"].max() - WINDOW_DAYS * 86400
     df = df[df["first_seen"] >= cutoff]
     out = []
@@ -129,7 +131,11 @@ def build_opensky(con, airports, covered):
         tz_o, tz_d = ZoneInfo(airports[o]["timezone"]), ZoneInfo(airports[d]["timezone"])
         deps = [datetime.fromtimestamp(t, timezone.utc).astimezone(tz_o) for t in g["first_seen"]]
         arrs = [datetime.fromtimestamp(t, timezone.utc).astimezone(tz_d) for t in g["last_seen"]]
-        dep_min, arr_min = circ_median(deps), circ_median(arrs)
+        if coverage >= 14 and (date.fromisoformat(cov_end) - max(deps).date()).days > 8:
+            continue  # not seen in the last week of good tracking: no longer flying (e.g. holiday extras)
+        # usual time from the latest sightings, so a schedule change shows up within a week
+        recent = sorted(range(len(deps)), key=lambda i: deps[i])[-7:]
+        dep_min, arr_min = circ_median([deps[i] for i in recent]), circ_median([arrs[i] for i in recent])
         # file each sighting under the day its usual departure is on: a 11:55 PM flight that left at
         # 12:20 AM still belongs to the previous day
         deps = [x - timedelta(minutes=wrap(x.hour * 60 + x.minute - dep_min)) for x in deps]
@@ -139,7 +145,8 @@ def build_opensky(con, airports, covered):
         # A route Delta flies ~daily (per T-100) is assumed daily even if we've only seen it once
         seen_days = len({x.date() for x in deps})
         if coverage >= 14:
-            days = weekly_days(deps, coverage, per_month.get((o, d), 0))
+            intl = airports[o]["country"] != airports[d]["country"]
+            days = weekly_days(deps, coverage, per_month.get((o, d), 0) if intl else 0)
             if not days:
                 continue
         elif per_month.get((o, d), 0) >= 26:
@@ -245,6 +252,31 @@ def build_routes(con):
     return len(rows)
 
 
+def merge_tracked(con, bts, hist):
+    """Mainline Delta flights are tracked almost completely in the US, and the government schedule is
+    ~3 months old. On well-tracked routes, use what Delta actually flew recently instead of it.
+    Regional flights (Endeavor, SkyWest, Republic) fly under their own callsigns: they stay on BTS."""
+    coverage = con.execute("SELECT count(DISTINCT obs_date) FROM live_obs WHERE kind='history'").fetchone()[0]
+    bts_routes = {(r[1], r[2]) for r in bts}
+    if coverage < 14:  # not enough tracking yet: tracked flights only where BTS has nothing
+        return bts, [h for h in hist if (h[1], h[2]) not in bts_routes], "tracking: <14 days, BTS kept"
+    route_days = {(r[0], r[1]): r[2] for r in con.execute(
+        "SELECT origin, dest, count(DISTINCT obs_date) FROM live_obs WHERE kind='history' GROUP BY 1, 2")}
+    seen_airports = {a for rt in route_days for a in rt}
+    mainline = {(r[1], r[2]) for r in bts if r[7] == "DL"}
+    replace = {rt for rt in mainline if route_days.get(rt, 0) >= 7}
+    # mainline route not flown at all in 2+ weeks, between airports we do see: suspended for now
+    gone = {rt for rt in mainline if rt not in route_days and rt[0] in seen_airports and rt[1] in seen_airports}
+    kept = [r for r in bts if not (r[7] == "DL" and (r[1], r[2]) in replace | gone)]
+    covered = {(r[0], r[1], r[2]) for r in kept}
+    regional_routes = {(r[1], r[2]) for r in kept}
+    add = [h for h in hist if (h[1], h[2]) in replace or
+           ((h[1], h[2]) not in mainline and (h[0], h[1], h[2]) not in covered and
+            ((h[1], h[2]) not in regional_routes or (h[1], h[2]) in route_days))]
+    return kept, add, (f"tracking replaces Sept schedule on {len(replace)} mainline routes; "
+                       f"{len(gone)} mainline routes not flown lately; BTS patterns {len(bts)} -> {len(kept)}")
+
+
 def run():
     con = connect()
     airports = {r["iata"]: dict(r) for r in con.execute("SELECT * FROM airports")}
@@ -252,7 +284,10 @@ def run():
     covered = {(r[0], r[1], r[2]) for r in bts}
     covered_routes = {(r[1], r[2]) for r in bts}
     build_routes(con)  # tracking patterns use T-100 frequencies
-    osky = [r for r in build_opensky(con, airports, covered) if (r[1], r[2]) not in covered_routes]
+    hist = build_opensky(con, airports, set())
+    bts, hist, note = merge_tracked(con, bts, hist)
+    print(note)
+    osky = hist
     manual = build_manual(airports)
 
     con.execute("DELETE FROM flights")
