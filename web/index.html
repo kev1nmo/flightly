@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delta Standby Map</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="map"></div>
+
+<form id="bar">
+  <label>Flying from <input name="from" list="airport-list" size="6" autocomplete="off"></label>
+  <label>on <input type="date" name="date"></label>
+  <div id="bar-info">Hover a dot to see flights. Click it for other ways to get there.</div>
+</form>
+<datalist id="airport-list"></datalist>
+
+<aside id="panel" hidden>
+  <button id="close" title="Close">×</button>
+  <div id="panel-body"></div>
+</aside>
+
+<div id="legend">
+  <span><i class="dot ns"></i>Nonstop</span>
+  <span><i class="dot os"></i>1 stop</span>
+  <span><i class="dot nt"></i>Nonstop, time unknown</span>
+  <div id="data-note"></div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

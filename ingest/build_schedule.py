@@ -1,0 +1,208 @@
+"""Turn raw observations into schedule patterns, performance stats and route list.
+
+  bts_obs      -> flights (source=bts), performance
+  opensky_obs  -> flights (source=opensky)  [routes not covered by BTS]
+  manual CSV   -> flights (source=manual)   data/manual_flights.csv
+  t100         -> routes
+"""
+import math
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from app.db import DATA_DIR, SCHEMA, connect, set_meta  # noqa: E402
+
+WINDOW_DAYS = 28
+MANUAL_CSV = DATA_DIR / "manual_flights.csv"
+MANUAL_HEADER = "flight_no,origin,dest,dep_local,arr_local,days_of_week,operator,block_minutes\n"
+
+
+def haversine_mi(lat1, lon1, lat2, lon2):
+    r = 3958.8
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
+
+
+def mode(s):
+    m = s.mode()
+    return m.iloc[0] if len(m) else None
+
+
+def build_bts(con):
+    df = pd.read_sql("SELECT * FROM bts_obs", con)
+    if df.empty:
+        return [], df
+    df["date"] = pd.to_datetime(df["flight_date"])
+    end = df["date"].max()
+    start = end - timedelta(days=WINDOW_DAYS - 1)
+    w = df[(df["date"] >= start) & df["crs_dep"].notna()].copy()
+    w["dow"] = w["date"].dt.day_of_week + 1
+    last_week = end - timedelta(days=6)
+
+    out = []
+    for (fn, o, d, dep), g in w.groupby(["flight_no", "origin", "dest", "crs_dep"]):
+        counts = g["dow"].value_counts()
+        recent = set(g.loc[g["date"] >= last_week, "dow"])
+        days = sorted(int(k) for k, c in counts.items() if c >= 2 or k in recent)
+        if not days:
+            continue
+        conf = min(1.0, len(g) / (4 * len(days)))
+        out.append((fn, o, d, dep, mode(g["crs_arr"]), int(mode(g["crs_elapsed"]) or 0),
+                    "".join(map(str, days)), mode(g["operator"]),
+                    g["date"].min().strftime("%Y-%m-%d"), g["date"].max().strftime("%Y-%m-%d"),
+                    "bts", round(conf, 2), float(g["distance"].iloc[0])))
+
+    # performance by month (all loaded months)
+    df["month"] = df["flight_date"].str[:7]
+    perf = []
+    for (fn, o, d, m), g in df.groupby(["flight_no", "origin", "dest", "month"]):
+        n = len(g)
+        done = g[(g["cancelled"] == 0) & (g["diverted"] == 0)]
+        ontime = (done["arr_del15"] == 0).mean() * 100 if len(done) else None
+        perf.append((fn, o, d, m, n, None if ontime is None else round(ontime, 1),
+                     round(g["cancelled"].mean() * 100, 1),
+                     None if done.empty else round(done["arr_delay"].clip(lower=0).mean(), 1)))
+    con.execute("DELETE FROM performance")
+    con.executemany("INSERT INTO performance VALUES (?,?,?,?,?,?,?,?)", perf)
+    set_meta(con, "bts_window", f"{start:%Y-%m-%d}..{end:%Y-%m-%d}")
+    return out, df
+
+
+def build_opensky(con, airports, covered):
+    """Patterns from flight-tracking observations: OpenSky (if set up) and the live adsb.lol collector."""
+    osky = pd.read_sql("SELECT flight_no, origin, dest, first_seen, last_seen, 'opensky' AS src FROM opensky_obs", con)
+    live = pd.read_sql("SELECT flight_no, origin, dest, dep_ts AS first_seen, arr_ts AS last_seen, 'live' AS src "
+                       "FROM live_obs WHERE arr_ts IS NOT NULL", con)
+    df = pd.concat([x for x in (osky, live) if not x.empty]) if not (osky.empty and live.empty) else osky
+    if df.empty:
+        return []
+    per_month = {(r[0], r[1]): r[2] for r in con.execute("SELECT origin, dest, departures_month FROM routes")}
+    cutoff = df["first_seen"].max() - WINDOW_DAYS * 86400
+    df = df[df["first_seen"] >= cutoff]
+    out = []
+    for (fn, o, d), g in df.groupby(["flight_no", "origin", "dest"]):
+        if (fn, o, d) in covered or o not in airports or d not in airports:
+            continue
+        tz_o, tz_d = ZoneInfo(airports[o]["timezone"]), ZoneInfo(airports[d]["timezone"])
+        deps = [datetime.fromtimestamp(t, timezone.utc).astimezone(tz_o) for t in g["first_seen"]]
+        arrs = [datetime.fromtimestamp(t, timezone.utc).astimezone(tz_d) for t in g["last_seen"]]
+        dep_min = sorted(x.hour * 60 + x.minute for x in deps)[len(deps) // 2]
+        arr_min = sorted(x.hour * 60 + x.minute for x in arrs)[len(arrs) // 2]
+        dep_min = int(round(dep_min / 5) * 5) % 1440
+        arr_min = int(round(arr_min / 5) * 5) % 1440
+        block = int(sorted((g["last_seen"] - g["first_seen"]) / 60)[len(g) // 2])
+        # A route Delta flies ~daily (per T-100) is assumed daily even if we've only seen it once
+        if per_month.get((o, d), 0) >= 26:
+            days = list(range(1, 8))
+        else:
+            days = sorted({x.isoweekday() for x in deps})
+        seen_days = len({x.date() for x in deps})
+        conf = round(min(0.8, 0.3 + 0.1 * seen_days), 2)
+        a, b = airports[o], airports[d]
+        out.append((fn, o, d, f"{dep_min // 60:02d}:{dep_min % 60:02d}",
+                    f"{arr_min // 60:02d}:{arr_min % 60:02d}", block, "".join(map(str, days)), "DL",
+                    min(deps).strftime("%Y-%m-%d"), max(deps).strftime("%Y-%m-%d"),
+                    "+".join(sorted(set(g["src"]))), conf,
+                    round(haversine_mi(a["lat"], a["lon"], b["lat"], b["lon"]))))
+    return out
+
+
+def build_manual(airports):
+    if not MANUAL_CSV.exists():
+        MANUAL_CSV.write_text(MANUAL_HEADER)
+        return []
+    df = pd.read_csv(MANUAL_CSV, dtype=str, keep_default_na=False, comment="#")
+    out = []
+    today = datetime.now().strftime("%Y-%m-%d")
+    for r in df.itertuples():
+        o, d = r.origin.upper(), r.dest.upper()
+        if o not in airports or d not in airports:
+            print(f"manual: unknown airport in {r}")
+            continue
+        a, b = airports[o], airports[d]
+        block = int(r.block_minutes) if r.block_minutes else None
+        if block is None:  # derive from local times + time zones
+            base = datetime(2026, 1, 5)
+            dep = datetime.combine(base, datetime.strptime(r.dep_local, "%H:%M").time(), ZoneInfo(a["timezone"]))
+            arr = datetime.combine(base, datetime.strptime(r.arr_local, "%H:%M").time(), ZoneInfo(b["timezone"]))
+            block = int((arr - dep).total_seconds() // 60) % 1440
+        fn = r.flight_no.upper().replace(" ", "")
+        if not fn.startswith("DL"):
+            fn = "DL" + fn
+        out.append((fn, o, d, r.dep_local, r.arr_local, block, r.days_of_week or "1234567",
+                    r.operator or "DL", today, today, "manual", 1.0,
+                    round(haversine_mi(a["lat"], a["lon"], b["lat"], b["lon"]))))
+    return out
+
+
+def build_routes(con):
+    t = pd.read_sql("SELECT * FROM t100", con)
+    known = {r[0] for r in con.execute("SELECT iata FROM airports")}
+    t = t[t["origin"].isin(known) & t["dest"].isin(known)]  # drops retired codes (e.g. PBI -> DJT)
+    con.execute("DROP TABLE IF EXISTS routes")
+    con.executescript(SCHEMA)
+    if t.empty:
+        return 0
+    t["period"] = t["year"].astype(str) + "-" + t["month"].astype(int).map("{:02d}".format)
+    ac = dict(con.execute("SELECT code, name FROM aircraft_types").fetchall())
+    # Routes flown in the last 3 months of the data, at least weekly; plus seasonal routes
+    # flown within a month of today's date last year (e.g. winter ski / beach routes).
+    recent = sorted(t["period"].unique())[-3:]
+    today = datetime.now()
+    season = set()
+    for k in (-1, 0, 1):
+        m = (today.month - 1 + k) % 12 + 1
+        y = today.year - 1 + ((today.month - 1 + k) // 12)
+        season.add(f"{y}-{m:02d}")
+    rows = []
+    for (o, d), g in t.groupby(["origin", "dest"]):
+        last = g["period"].max()
+        if last in recent:
+            seasonal = 0
+        elif g["period"].isin(season).any():
+            seasonal = 1
+            last = g.loc[g["period"].isin(season), "period"].max()
+        else:
+            continue
+        lg = g[g["period"] == last]
+        deps = lg["departures_performed"].sum()
+        if deps < 4:
+            continue
+        ramp = lg["ramp_minutes"].sum() / deps if deps else None
+        by_ac = lg.groupby("aircraft_type")["departures_performed"].sum().sort_values(ascending=False)
+        aircraft = ", ".join(ac.get(c, c) for c in by_ac.index[:3])
+        rows.append((o, d, float(deps), last, float(lg["distance"].iloc[0]),
+                     None if ramp is None else round(ramp), aircraft, ",".join(sorted(set(lg["carrier"]))), seasonal))
+    con.executemany("INSERT INTO routes VALUES (?,?,?,?,?,?,?,?,?)", rows)
+    return len(rows)
+
+
+def run():
+    con = connect()
+    airports = {r["iata"]: dict(r) for r in con.execute("SELECT * FROM airports")}
+    bts, _ = build_bts(con)
+    covered = {(r[0], r[1], r[2]) for r in bts}
+    covered_routes = {(r[1], r[2]) for r in bts}
+    build_routes(con)  # tracking patterns use T-100 frequencies
+    osky = [r for r in build_opensky(con, airports, covered) if (r[1], r[2]) not in covered_routes]
+    manual = build_manual(airports)
+
+    con.execute("DELETE FROM flights")
+    con.executemany(
+        "INSERT INTO flights (flight_no, origin, dest, dep_local, arr_local, block_minutes, days_of_week,"
+        " operator, first_seen, last_seen, source, confidence, distance) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        bts + osky + manual)
+    nroutes = build_routes(con)
+    con.commit()
+    set_meta(con, "built_at", datetime.now().isoformat(timespec="minutes"))
+    print(f"Patterns: bts={len(bts)} opensky={len(osky)} manual={len(manual)}; T-100 routes={nroutes}")
+
+
+if __name__ == "__main__":
+    run()

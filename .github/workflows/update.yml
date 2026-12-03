@@ -1,0 +1,79 @@
+name: Update data and publish site
+
+on:
+  schedule:
+    - cron: "7 * * * *"      # every hour
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Restore downloaded public data
+        uses: actions/cache/restore@v4
+        with:
+          path: data/raw
+          key: raw-none
+          restore-keys: raw-
+
+      - name: Restore live flight observations (data branch)
+        run: |
+          mkdir -p state
+          if git fetch -q origin data:data; then git show data:live_obs.csv > state/live_obs.csv; else echo "no data branch yet"; fi
+
+      - name: Update data (public data + live tracking)
+        env:
+          OPENSKY_CLIENT_ID: ${{ secrets.OPENSKY_CLIENT_ID }}
+          OPENSKY_CLIENT_SECRET: ${{ secrets.OPENSKY_CLIENT_SECRET }}
+        run: python ingest/ci_update.py --live-minutes ${{ github.event_name == 'schedule' && '20' || '5' }}
+
+      - name: Cache downloaded public data
+        uses: actions/cache/save@v4
+        with:
+          path: data/raw
+          key: raw-${{ hashFiles('data/raw/**') }}
+        continue-on-error: true
+
+      - name: Save live flight observations (data branch)
+        run: |
+          cd state
+          git init -q -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add live_obs.csv
+          git commit -qm "Live flight observations $(date -u +%FT%TZ)"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data:data
+
+      - name: Assemble site
+        run: cp web/index.html web/app.js web/engine.js web/style.css site/
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
