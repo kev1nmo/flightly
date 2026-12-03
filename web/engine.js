@@ -291,6 +291,18 @@ const Engine = (() => {
     return out;
   }
 
-  return { load, airports, mapView, destination, routeInfo, nextDates };
+  // For each of the n days from `date`: is there a timed nonstop or connection?
+  function availability(o, d, date, n = 7) {
+    const info = routeInfo(o, d), out = [];
+    for (let i = 0; i < n; i++) {
+      const day = addDays(date, i);
+      let ok = info.days.includes(isoDow(day));
+      if (!ok) { const r = destination(o, d, day); ok = r.nonstops.length > 0 || r.alternatives.length > 0; }
+      out.push({ day, ok, nonstop: info.days.includes(isoDow(day)) });
+    }
+    return out;
+  }
+
+  return { load, airports, mapView, destination, routeInfo, nextDates, availability };
 })();
 if (typeof module !== "undefined") module.exports = Engine;

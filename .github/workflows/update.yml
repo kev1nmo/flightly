@@ -73,7 +73,12 @@ jobs:
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data:data
 
       - name: Assemble site
-        run: cp web/index.html web/app.js web/engine.js web/style.css site/
+        # version the file links so browsers load the new code right after each deploy
+        run: |
+          cp web/app.js web/engine.js web/style.css site/
+          v=$(git rev-parse --short HEAD)
+          sed -e "s/\(app\.js\|engine\.js\|style\.css\)\"/\1?v=$v\"/g" web/index.html > site/index.html
+          grep -o '[a-z]*\.\(js\|css\)?v=[0-9a-f]*' site/index.html
 
       - uses: actions/upload-pages-artifact@v3
         with:

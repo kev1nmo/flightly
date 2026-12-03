@@ -137,16 +137,22 @@ async function goDate(day, iata) {
 function scheduleHtml(d, r, none) {
   const info = Engine.routeInfo(origin.iata, d.iata);
   const lines = [];
-  if (d.kind === "nonstop" && info.days.length && (info.days.length < 7 || none))
+  if (d.kind === "nonstop" && info.days.length)
     lines.push(["Flies", info.learning ? `${daysText(info.days)} seen so far (${freq(d.per_day, d.flights_per_month)})` : daysText(info.days)]);
   if (d.kind === "nonstop" && !d.timed) lines.push(["Flies", `${freq(d.per_day, d.flights_per_month)}, days not known`]);
   if (d.kind === "nonstop" && info.months) lines.push(["Season", monthsText(info.months)]);
-  let h = lines.length ? `<div class="sched">${lines.map(([k, v]) => `<div><span class="k">${k}</span>${esc(v)}</div>`).join("")}</div>` : "";
+  // next 7 days at a glance; tap a day to switch to it
+  let av = null;
+  if (!(d.kind === "nonstop" && !d.timed) && !(r.untimed.length && !r.alternatives.length)) {
+    av = Engine.availability(origin.iata, d.iata, r.date);
+    lines.push(["Days", `<span class="week">${av.map((a) => `<button class="day${a.ok ? " ok" : ""}${a.day === r.date ? " sel" : ""}" data-day="${a.day}" title="${a.ok ? (a.nonstop ? "Nonstop" : "Connection") : "No flights"}">${DOW[(new Date(a.day + "T12:00").getDay() || 7)].slice(0, 2)}<b>${+a.day.slice(8)}</b></button>`).join("")}</span>`, true]);
+  }
+  let h = lines.length ? `<div class="sched">${lines.map(([k, v, raw]) => `<div><span class="k">${k}</span>${raw ? v : esc(v)}</div>`).join("")}</div>` : "";
   if (none) {
-    const next = Engine.nextDates(origin.iata, d.iata, r.date);
+    const next = av?.some((a) => a.ok) ? [] : Engine.nextDates(origin.iata, d.iata, r.date);
     h += `<div class="none">${info.learning ? "No flight seen on this weekday yet" : `No flights on ${esc(shortDate(r.date))}`}</div>` + (next.length
       ? `<div class="chips"><span class="k">Next</span>${next.map((x) => `<button class="chip" data-day="${x}">${esc(shortDate(x))}</button>`).join("")}</div>`
-      : `<div class="sub">None found in the next few weeks.</div>`);
+      : av?.some((a) => a.ok) ? `<div class="sub">Tap a highlighted day above.</div>` : `<div class="sub">None found in the next few weeks.</div>`);
   }
   return h;
 }
@@ -260,7 +266,7 @@ function openPanel(d) {
   body.innerHTML = h;
   body.scrollTop = 0;
 
-  body.querySelectorAll(".chip").forEach((b) => b.addEventListener("click", () => goDate(b.dataset.day, d.iata)));
+  body.querySelectorAll(".chip, .day").forEach((b) => b.addEventListener("click", () => goDate(b.dataset.day, d.iata)));
   body.querySelectorAll(".grp[data-i]").forEach((el) => {
     const g = r.alternatives[+el.dataset.i];
     el.addEventListener("mouseenter", () => { lineLayer.clearLayers(); drawPath(lineLayer, [origin.iata, ...g.via, d.iata], { color: "#c01933", weight: 3 }); });
