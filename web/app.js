@@ -136,23 +136,27 @@ async function goDate(day, iata) {
 // "Flies ..." / "Season ..." lines, plus next dates when nothing flies on the chosen day
 function scheduleHtml(d, r, none) {
   const info = Engine.routeInfo(origin.iata, d.iata);
-  const lines = [];
-  if (d.kind === "nonstop" && info.days.length)
-    lines.push(["Flies", info.learning ? `${daysText(info.days)} seen so far (${freq(d.per_day, d.flights_per_month)})` : daysText(info.days)]);
-  if (d.kind === "nonstop" && !d.timed) lines.push(["Flies", `${freq(d.per_day, d.flights_per_month)}, days not known`]);
-  if (d.kind === "nonstop" && info.months) lines.push(["Season", monthsText(info.months)]);
-  // next 7 days at a glance; tap a day to switch to it
-  let av = null;
-  if (!(d.kind === "nonstop" && !d.timed) && !(r.untimed.length && !r.alternatives.length)) {
-    av = Engine.availability(origin.iata, d.iata, r.date);
-    lines.push(["Days", `<span class="week">${av.map((a) => `<button class="day${a.ok ? " ok" : ""}${a.day === r.date ? " sel" : ""}" data-day="${a.day}" title="${a.ok ? (a.nonstop ? "Nonstop" : "Connection") : "No flights"}">${DOW[(new Date(a.day + "T12:00").getDay() || 7)].slice(0, 2)}<b>${+a.day.slice(8)}</b></button>`).join("")}</span>`, true]);
-  }
-  let h = lines.length ? `<div class="sched">${lines.map(([k, v, raw]) => `<div><span class="k">${k}</span>${raw ? v : esc(v)}</div>`).join("")}</div>` : "";
+  const ns = d.kind === "nonstop";
+  // next 7 days (one of each weekday): which have a timed nonstop or connection
+  const gwOnly = r.untimed.length && !r.alternatives.length && !r.nonstops.length;
+  const av = (ns && !d.timed) || gwOnly ? null : Engine.availability(origin.iata, d.iata, r.date);
+  const okDays = av ? [...new Set(av.filter((a) => a.ok).map((a) => new Date(a.day + "T12:00").getDay() || 7))].sort() : [];
+  let flies;
+  if (ns && d.timed) flies = daysText(info.days) + (info.learning ? ` so far (${freq(d.per_day, d.flights_per_month)})` : "");
+  else if (ns) flies = d.per_day >= 0.9 ? "Every day (time not known)" : `${freq(d.per_day, d.flights_per_month)}, days not known`;
+  else if (av) flies = okDays.length ? `${daysText(okDays)} (with a connection)` : "No connection in the next 7 days";
+  else if (gwOnly) { const f = r.untimed[0].final; flies = f.per_day >= 0.9 ? `Every day from ${r.untimed[0].gateway} (time not known)` : `${freq(f.per_day, f.departures_month)} from ${r.untimed[0].gateway}, days not known`; }
+  else flies = "Not known";
+  const lines = [["Flies", esc(flies)]];
+  if (info.months) lines.push(["Season", esc(monthsText(info.months))]);
+  if (av) lines.push(["Days", `<span class="week">${av.map((a) => `<button class="day${a.ok ? " ok" : ""}${a.day === r.date ? " sel" : ""}" data-day="${a.day}" title="${a.ok ? (a.nonstop ? "Nonstop" : "Connection") : "No flights"}">${DOW[(new Date(a.day + "T12:00").getDay() || 7)].slice(0, 2)}<b>${+a.day.slice(8)}</b></button>`).join("")}</span>`]);
+  let h = `<div class="sched">${lines.map(([k, v]) => `<div><span class="k">${k}</span>${v}</div>`).join("")}</div>`;
   if (none) {
-    const next = av?.some((a) => a.ok) ? [] : Engine.nextDates(origin.iata, d.iata, r.date);
+    const anyOk = av?.some((a) => a.ok);
+    const next = anyOk ? [] : Engine.nextDates(origin.iata, d.iata, r.date);
     h += `<div class="none">${info.learning ? "No flight seen on this weekday yet" : `No flights on ${esc(shortDate(r.date))}`}</div>` + (next.length
       ? `<div class="chips"><span class="k">Next</span>${next.map((x) => `<button class="chip" data-day="${x}">${esc(shortDate(x))}</button>`).join("")}</div>`
-      : av?.some((a) => a.ok) ? `<div class="sub">Tap a highlighted day above.</div>` : `<div class="sub">None found in the next few weeks.</div>`);
+      : anyOk ? `<div class="sub">Tap a highlighted day above.</div>` : `<div class="sub">None found in the next few weeks.</div>`);
   }
   return h;
 }
@@ -166,7 +170,8 @@ function tipHtml(d) {
   let body;
   if (d.kind === "nonstop" && d.flights.length) {
     const fs = d.flights, shown = fs.slice(0, 6);
-    body = `<div class="k">Nonstop · ${dur(d.duration_min)}</div>` +
+    const ri = Engine.routeInfo(origin.iata, d.iata);
+    body = `<div class="k">Nonstop · ${dur(d.duration_min)} · ${esc(daysText(ri.days))}${ri.learning ? " so far" : ""}</div>` +
       shown.map((f) => `<div class="tr${pastCls(f.dep_utc)}">${span(t12(f.dep), t12(f.arr), f.plus)}</div>`).join("") +
       (fs.length > shown.length ? `<div class="more">+${fs.length - shown.length} more</div>` : "");
   } else if (d.kind === "nonstop") {

@@ -56,7 +56,8 @@ def run(out: Path = OUT):
     data = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="minutes"),
         "meta": {"bts_window": meta.get("bts_window"), "t100_last_month": meta.get("t100_last_month"),
-                 "live_observations": live_count},
+                 "live_observations": live_count,
+                 "history_days": con.execute("SELECT count(DISTINCT obs_date) c FROM live_obs WHERE kind='history'").fetchone()["c"]},
         "airports": airports, "patterns": patterns, "routes": routes, "route_month": route_month,
         "route_months": route_months,
     }

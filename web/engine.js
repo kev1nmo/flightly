@@ -4,7 +4,7 @@
 const Engine = (() => {
   const MIN = 60000;
   const RULES = { minConn: 50, minConnCustoms: 90, maxConn: 600 };
-  let routeMonths = {}, AP = {}, PAT = [], byOrigin = new Map(), byRoute = new Map(), T100 = new Map(), t100ByOrigin = new Map(), routeMonth = {};
+  let historyDays = 0, routeMonths = {}, AP = {}, PAT = [], byOrigin = new Map(), byRoute = new Map(), T100 = new Map(), t100ByOrigin = new Map(), routeMonth = {};
   const legCache = new Map();
 
   // ---------- time zones ----------
@@ -62,6 +62,7 @@ const Engine = (() => {
     }
     routeMonth = data.route_month;
     routeMonths = data.route_months || {};
+    historyDays = data.meta?.history_days || 0;
     legCache.clear();
   }
 
@@ -270,7 +271,8 @@ const Engine = (() => {
     const m = routeMonths[`${o}-${d}`], ps = byRoute.get(`${o}>${d}`) || [];
     // days learned from flight tracking may be incomplete: fewer days seen than the route's weekly flights
     const perWeek = (T100.get(`${o}>${d}`)?.dm || 0) * 7 / 30;
-    const learning = ps.length > 0 && ps.every((p) => p.src.includes("live")) && days.size < 7 && days.size < Math.round(perWeek);
+    // (after two weeks of daily tracking every weekday has been seen twice, so the days are trusted)
+    const learning = historyDays < 14 && ps.length > 0 && ps.every((p) => p.src.includes("live")) && days.size < 7 && days.size < Math.round(perWeek);
     return { days: [...days].sort(), months: m ? [...m].map((c) => parseInt(c, 16)) : null, learning };
   }
 

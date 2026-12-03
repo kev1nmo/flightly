@@ -329,7 +329,7 @@ def process_day(day: date, token=None, limit_files=None):
     return found
 
 
-def run(token=None, max_days=3):
+def run(token=None, max_days=20):
     """Process every published day after the last one we did (at most max_days, oldest first)."""
     con = connect()
     last = get_meta(con, "history_last_day")
