@@ -15,7 +15,11 @@ async function fetchData() {
 }
 
 // ---------------- map ----------------
-const map = L.map("map", { worldCopyJump: true }).setView([33.6, -84.4], 4);
+// phones: no hover, so a tap opens the panel directly; dots get a wider tap area
+const TOUCH = matchMedia("(hover: none)").matches;
+const PHONE = () => innerWidth <= 700;
+const map = L.map("map", { worldCopyJump: true, renderer: L.canvas({ tolerance: TOUCH ? 12 : 2 }), zoomControl: !TOUCH })
+  .setView([33.6, -84.4], TOUCH ? 3 : 4);
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 12, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
 }).addTo(map);
@@ -69,6 +73,7 @@ async function load() {
   destCache.clear();
   closePanel();
   draw();
+  if (PHONE()) map.setView([origin.lat - 6, origin.lon], 3);
   const n = DATA.dests.filter((d) => d.kind === "nonstop").length;
   const off = DATA.dests.filter((d) => d.kind === "nonstop" && d.timed && !d.flights.length).length;
   if (!$("#landing").hidden) fillDestList();
@@ -83,11 +88,13 @@ function draw() {
     const ns = d.kind === "nonstop";
     const color = ns ? (d.timed ? "#0b3d91" : "#e08a00") : "#8a8f98";
     const off = ns && d.timed && !d.flights.length;   // has a schedule, but not on this date
-    const radius = ns ? Math.min(9, 4 + Math.sqrt(d.per_day || 0.3) * 1.3) : 3.5;
-    const m = L.circleMarker([d.lat, d.lon], { radius, color: "#fff", weight: 1, fillColor: off ? "#fff" : color, fillOpacity: 0.95, ...(off ? { color, weight: 2 } : {}) }).addTo(dotLayer);
-    m.bindTooltip(() => tipHtml(d), { direction: "auto", opacity: 1 });
-    m.on("mouseover", () => hover(d, m));
-    m.on("mouseout", () => lineLayer.clearLayers());
+    const radius = (ns ? Math.min(9, 4 + Math.sqrt(d.per_day || 0.3) * 1.3) : 3.5) * (PHONE() ? 0.7 : 1);
+    const m = L.circleMarker([d.lat, d.lon], { interactive: !TOUCH, radius, color: "#fff", weight: 1, fillColor: off ? "#fff" : color, fillOpacity: 0.95, ...(off ? { color, weight: 2 } : {}) }).addTo(dotLayer);
+    if (!TOUCH) {
+      m.bindTooltip(() => tipHtml(d), { direction: "auto", opacity: 1 });
+      m.on("mouseover", () => hover(d, m));
+      m.on("mouseout", () => lineLayer.clearLayers());
+    }
     m.on("click", (e) => { L.DomEvent.stopPropagation(e); openPanel(d); });
     L.marker([d.lat, d.lon], { interactive: false, icon: L.divIcon({ className: "lbl", html: esc(d.iata), iconSize: null, iconAnchor: [-6, 6] }) }).addTo(labelLayer);
   }
@@ -237,7 +244,15 @@ function openPanel(d, start) {
   if (!start) { start = addDay($("#bar").date.value, -3); if (start < today()) start = today(); }
   if (start < today()) start = today();
   const body = $("#panel-body");
-  $("#panel").hidden = false;
+  const wasOpen = !$("#panel").hidden && $("#panel").dataset.iata === d.iata;
+  $("#panel").hidden = false; $("#panel").dataset.iata = d.iata;
+  document.body.classList.add("panel-open");
+  if (PHONE() && !wasOpen) {   // keep the route visible above the bottom sheet
+    $("#panel").classList.remove("full");
+    const top = $("#bar").getBoundingClientRect().bottom + 16;
+    map.fitBounds([[origin.lat, origin.lon], [d.lat, d.lon]],
+      { paddingTopLeft: [30, top], paddingBottomRight: [30, innerHeight * 0.55 + 20], maxZoom: 6 });
+  }
   const r = fetchDest(d.iata);
   pinLayer.clearLayers();
   for (const g of r.alternatives) drawPath(pinLayer, [origin.iata, ...g.via, d.iata], { color: "#0b3d91", weight: 1.5, opacity: 0.45, dashArray: "4 4" });
@@ -296,14 +311,27 @@ function openPanel(d, start) {
   });
 }
 
-function closePanel() { $("#panel").hidden = true; pinLayer.clearLayers(); }
+function closePanel() { $("#panel").hidden = true; $("#panel").dataset.iata = ""; document.body.classList.remove("panel-open"); pinLayer.clearLayers(); }
+// phone: tap the handle to make the sheet full height (and back)
+$("#grab").addEventListener("click", () => $("#panel").classList.toggle("full"));
 // closing the panel goes back to today if you were looking at another day
 function userClose() {
   closePanel();
   if ($("#bar").date.value !== today()) { $("#bar").date.value = today(); load(); }
 }
 $("#close").addEventListener("click", userClose);
-map.on("click", userClose);
+// phones: a tap opens the dot nearest the finger (dots are small and close together)
+map.on("click", (e) => {
+  if (TOUCH && DATA) {
+    let best = null, bd = 26;
+    for (const d of DATA.dests) {
+      const p = map.latLngToContainerPoint([d.lat, d.lon]), dist = Math.hypot(p.x - e.containerPoint.x, p.y - e.containerPoint.y);
+      if (dist < bd) { bd = dist; best = d; }
+    }
+    if (best) return openPanel(best);
+  }
+  userClose();
+});
 
 // ---------------- origin input ----------------
 function resolveAirport(text) {
@@ -367,7 +395,7 @@ function findDests(text) {
 }
 function showDest(d) {
   closeLanding();
-  map.fitBounds([[origin.lat, origin.lon], [d.lat, d.lon]], { paddingTopLeft: [40, 90], paddingBottomRight: [innerWidth > 700 ? 420 : 40, innerWidth > 700 ? 40 : innerHeight * 0.62], maxZoom: 6 });
+  if (!PHONE()) map.fitBounds([[origin.lat, origin.lon], [d.lat, d.lon]], { paddingTopLeft: [40, 90], paddingBottomRight: [innerWidth > 700 ? 420 : 40, innerWidth > 700 ? 40 : innerHeight * 0.62], maxZoom: 6 });
   openPanel(d);
 }
 go.addEventListener("submit", async (e) => {
