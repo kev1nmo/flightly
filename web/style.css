@@ -21,7 +21,7 @@ html, body { margin: 0; height: 100%; font: 14px/1.4 -apple-system, BlinkMacSyst
 #legend .src { flex-basis: 100%; color: #9aa0a6; font-size: 11px; }
 #legend .src a { color: inherit; }
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
-.dot.ns { background: var(--blue); } .dot.nt { background: var(--amber); } .dot.os { background: var(--gray); }
+.dot.ns { background: var(--blue); } .dot.off { background: #fff; box-shadow: inset 0 0 0 2px var(--blue); } .dot.nt { background: var(--amber); } .dot.os { background: var(--gray); }
 
 /* side panel */
 #panel { position: fixed; top: 0; right: 0; bottom: 0; width: 380px; max-width: 100%; z-index: 1001; background: #fff;
@@ -70,3 +70,12 @@ sup { font-size: 10px; color: var(--muted); margin-left: 1px; }
 .tip .via { color: var(--muted); }
 .tip .more { color: #9aa0a6; font-size: 11px; margin-top: 3px; }
 .lbl { font: 600 10px sans-serif; color: #333; text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 2px #fff; white-space: nowrap; }
+
+/* schedule: which days / season / next dates */
+.sched { margin-top: 10px; font-size: 13px; }
+.sched div { padding: 1px 0; }
+.sched .k, .chips .k { display: inline-block; width: 54px; font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); }
+.none { margin-top: 14px; font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.chip { font: inherit; font-size: 12.5px; padding: 4px 10px; border: 1px solid #c9d3e6; border-radius: 999px; background: #f3f6fc; color: var(--blue); cursor: pointer; }
+.chip:hover { background: #e3ebfa; }

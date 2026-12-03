@@ -70,7 +70,8 @@ async function load() {
   closePanel();
   draw();
   const n = DATA.dests.filter((d) => d.kind === "nonstop").length;
-  $("#bar-info").textContent = `${n} nonstop · ${DATA.dests.length - n} with 1 stop`;
+  const off = DATA.dests.filter((d) => d.kind === "nonstop" && d.timed && !d.flights.length).length;
+  $("#bar-info").textContent = `${n} nonstop · ${DATA.dests.length - n} with 1 stop${off ? ` · ${off} not flying this day` : ""}`;
 }
 
 function draw() {
@@ -80,8 +81,9 @@ function draw() {
   for (const d of ds) {
     const ns = d.kind === "nonstop";
     const color = ns ? (d.timed ? "#0b3d91" : "#e08a00") : "#8a8f98";
+    const off = ns && d.timed && !d.flights.length;   // has a schedule, but not on this date
     const radius = ns ? Math.min(9, 4 + Math.sqrt(d.per_day || 0.3) * 1.3) : 3.5;
-    const m = L.circleMarker([d.lat, d.lon], { radius, color: "#fff", weight: 1, fillColor: color, fillOpacity: 0.95 }).addTo(dotLayer);
+    const m = L.circleMarker([d.lat, d.lon], { radius, color: "#fff", weight: 1, fillColor: off ? "#fff" : color, fillOpacity: 0.95, ...(off ? { color, weight: 2 } : {}) }).addTo(dotLayer);
     m.bindTooltip(() => tipHtml(d), { direction: "auto", opacity: 1 });
     m.on("mouseover", () => hover(d, m));
     m.on("mouseout", () => lineLayer.clearLayers());
@@ -113,6 +115,41 @@ const freq = (perDay, perMonth) => (perDay >= 1.5 ? `${Math.round(perDay)} a day
   : perMonth >= 4 ? `${Math.round(perMonth * 7 / 30)} a week` : "a few a month");
 const pastCls = (u) => (isPast(u) ? " past" : "");
 const NOTE = "Times are estimates. Confirm in the Delta app.";
+const DOW = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const MON = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const daysText = (ds) => (ds.length === 7 ? "Every day" : ds.map((x) => DOW[x]).join(", "));
+function monthsText(ms) {   // [1,2,3,12] -> "Dec–Mar"
+  const has = new Set(ms), runs = [];
+  let start = [...Array(12).keys()].map((i) => i + 1).find((m) => has.has(m) && !has.has(m === 1 ? 12 : m - 1)) || ms[0];
+  for (let i = 0, m = start, run = null; i < 12; i++, m = m === 12 ? 1 : m + 1) {
+    if (has.has(m)) { if (!run) runs.push(run = [m, m]); else run[1] = m; } else run = null;
+  }
+  return runs.map(([a, b]) => (a === b ? MON[a] : `${MON[a]}–${MON[b]}`)).join(", ");
+}
+const shortDate = (day) => new Date(day + "T12:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+async function goDate(day, iata) {
+  $("#bar").date.value = day;
+  await load();
+  const d = DATA.dests.find((x) => x.iata === iata);
+  if (d) openPanel(d);
+}
+// "Flies ..." / "Season ..." lines, plus next dates when nothing flies on the chosen day
+function scheduleHtml(d, r, none) {
+  const info = Engine.routeInfo(origin.iata, d.iata);
+  const lines = [];
+  if (d.kind === "nonstop" && info.days.length && (info.days.length < 7 || none))
+    lines.push(["Flies", info.learning ? `${daysText(info.days)} seen so far (${freq(d.per_day, d.flights_per_month)})` : daysText(info.days)]);
+  if (d.kind === "nonstop" && !d.timed) lines.push(["Flies", `${freq(d.per_day, d.flights_per_month)}, days not known`]);
+  if (d.kind === "nonstop" && info.months) lines.push(["Season", monthsText(info.months)]);
+  let h = lines.length ? `<div class="sched">${lines.map(([k, v]) => `<div><span class="k">${k}</span>${esc(v)}</div>`).join("")}</div>` : "";
+  if (none) {
+    const next = Engine.nextDates(origin.iata, d.iata, r.date);
+    h += `<div class="none">${info.learning ? "No flight seen on this weekday yet" : `No flights on ${esc(shortDate(r.date))}`}</div>` + (next.length
+      ? `<div class="chips"><span class="k">Next</span>${next.map((x) => `<button class="chip" data-day="${x}">${esc(shortDate(x))}</button>`).join("")}</div>`
+      : `<div class="sub">None found in the next few weeks.</div>`);
+  }
+  return h;
+}
 // one row: times on the left, duration on the right, details underneath
 const row = (cls, when, right, small) =>
   `<div class="row${cls}"><div class="line"><span class="when">${when}</span><span class="dur">${right}</span></div>${small ? `<div class="small">${small}</div>` : ""}</div>`;
@@ -127,7 +164,9 @@ function tipHtml(d) {
       shown.map((f) => `<div class="tr${pastCls(f.dep_utc)}">${span(t12(f.dep), t12(f.arr), f.plus)}</div>`).join("") +
       (fs.length > shown.length ? `<div class="more">+${fs.length - shown.length} more</div>` : "");
   } else if (d.kind === "nonstop") {
-    body = d.timed ? `<div class="k">No nonstop this day</div>`
+    const next = d.timed ? Engine.nextDates(origin.iata, d.iata, $("#bar").date.value, 1)[0] : null;
+    const ri = Engine.routeInfo(origin.iata, d.iata);
+    body = d.timed ? `<div class="k">${ri.learning ? "No flight seen on this weekday yet" : "No flight this day"}</div><div class="tr">${esc(daysText(ri.days))}${ri.learning ? " (seen so far)" : ""}</div>${next ? `<div class="tr">Next: ${esc(shortDate(next))}</div>` : ""}`
       : `<div class="k">Nonstop · ${dur(d.duration_min)}</div><div class="tr">${freq(d.per_day, d.flights_per_month)}, time not known</div>`;
   } else {
     const c = destCache.get(d.iata);
@@ -135,7 +174,7 @@ function tipHtml(d) {
       .sort((a, b) => a.o.dep_utc.localeCompare(b.o.dep_utc)).slice(0, 5) : [];
     body = `<div class="k">1 stop · via ${esc(d.hubs.slice(0, 2).map(city).join(" or "))}</div>` +
       (opts.length ? opts.map(({ o }) => `<div class="tr${pastCls(o.dep_utc)}">${span(tm(o.dep_local), tm(o.arr_local), plusDays(o))} <span class="via">${esc(o.via.join(", "))}</span></div>`).join("")
-        : c && !c.alternatives.length ? `<div class="tr">No timed connection this day</div>` : "");
+        : c && !c.alternatives.length ? `<div class="tr">No connection this day</div><div class="more">Click to see other dates</div>` : "");
   }
   return `<div class="tip">${head}${body}<div class="more">Click for details</div></div>`;
 }
@@ -180,6 +219,8 @@ function openPanel(d) {
 
   const dateTxt = new Date(r.date + "T12:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
   let h = `<h2>${esc(origin.city)} → ${place(d)}</h2><div class="sub">${esc(origin.iata)} → ${esc(d.iata)} · ${esc(dateTxt)} · local times</div>`;
+  const none = !r.nonstops.length && !r.alternatives.length && !r.untimed.length;
+  h += scheduleHtml(d, r, none);
 
   // Nonstop
   if (r.nonstops.length) {
@@ -190,7 +231,7 @@ function openPanel(d) {
     }
   } else if (d.kind === "nonstop" && !d.timed) {
     const since = d.period?.startsWith("since ") ? ` · new since ${new Date(d.period.slice(6) + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : "";
-    h += `<h3>Nonstop</h3>` + row("", "Time not known", dur(d.duration_min), `${freq(d.per_day, d.flights_per_month)}${since}`);
+    h += `<h3>Nonstop</h3>` + row("", "Time not known", dur(d.duration_min), since.replace(/^ · /, ""));
   }
 
   // Connecting: one group per connecting city
@@ -215,11 +256,11 @@ function openPanel(d) {
       drawPath(pinLayer, [origin.iata, u.gateway, d.iata], { color: "#e08a00", weight: 1.5, dashArray: "4 4" });
     });
   }
-  if (!r.nonstops.length && !r.alternatives.length && !r.untimed.length) h += `<div class="empty">No Delta flights found for this day.</div>`;
   h += `<div class="note">${NOTE}</div>`;
   body.innerHTML = h;
   body.scrollTop = 0;
 
+  body.querySelectorAll(".chip").forEach((b) => b.addEventListener("click", () => goDate(b.dataset.day, d.iata)));
   body.querySelectorAll(".grp[data-i]").forEach((el) => {
     const g = r.alternatives[+el.dataset.i];
     el.addEventListener("mouseenter", () => { lineLayer.clearLayers(); drawPath(lineLayer, [origin.iata, ...g.via, d.iata], { color: "#c01933", weight: 3 }); });

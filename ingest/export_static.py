@@ -37,6 +37,16 @@ def run(out: Path = OUT):
     route_month = {f"{r['origin']}-{r['dest']}": r["n"] for r in con.execute(
         "SELECT origin, dest, sum(flights) n FROM performance WHERE month=? GROUP BY 1,2", (latest,))}
 
+    # months of the year each route flew in the last 12 months of T-100 data (for seasonal routes)
+    last = con.execute("SELECT max(year*100+month) m FROM t100").fetchone()["m"] or 0
+    cutoff = last - 100
+    route_months = {}
+    for r in con.execute("SELECT DISTINCT origin, dest, month FROM t100 WHERE year*100+month > ? "
+                         "AND departures_performed >= 4", (cutoff,)):
+        route_months.setdefault(f"{r['origin']}-{r['dest']}", set()).add(r["month"])
+    have = {f"{r[0]}-{r[1]}" for r in routes}
+    route_months = {k: "".join(f"{m:x}" for m in sorted(v)) for k, v in route_months.items() if k in have and len(v) < 12}
+
     served = {p[1] for p in patterns} | {p[2] for p in patterns} | {r[0] for r in routes} | {r[1] for r in routes}
     airports = {r["iata"]: [r["name"], r["city"], r["country"], r["country_name"], round(r["lat"], 4),
                             round(r["lon"], 4), r["timezone"]]
@@ -48,6 +58,7 @@ def run(out: Path = OUT):
         "meta": {"bts_window": meta.get("bts_window"), "t100_last_month": meta.get("t100_last_month"),
                  "live_observations": live_count},
         "airports": airports, "patterns": patterns, "routes": routes, "route_month": route_month,
+        "route_months": route_months,
     }
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(data, separators=(",", ":")))

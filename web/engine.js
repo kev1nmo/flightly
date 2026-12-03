@@ -4,7 +4,7 @@
 const Engine = (() => {
   const MIN = 60000;
   const RULES = { minConn: 50, minConnCustoms: 90, maxConn: 600 };
-  let AP = {}, PAT = [], byOrigin = new Map(), byRoute = new Map(), T100 = new Map(), t100ByOrigin = new Map(), routeMonth = {};
+  let routeMonths = {}, AP = {}, PAT = [], byOrigin = new Map(), byRoute = new Map(), T100 = new Map(), t100ByOrigin = new Map(), routeMonth = {};
   const legCache = new Map();
 
   // ---------- time zones ----------
@@ -61,6 +61,7 @@ const Engine = (() => {
       T100.set(`${o}>${d}`, r); push(t100ByOrigin, o, r);
     }
     routeMonth = data.route_month;
+    routeMonths = data.route_months || {};
     legCache.clear();
   }
 
@@ -261,6 +262,35 @@ const Engine = (() => {
       untimed: its.length ? [] : untimedOptions(o, dest, w) };
   }
 
-  return { load, airports, mapView, destination };
+  // ---------- which days a destination can be reached ----------
+  // Days of the week with a nonstop (1=Mon..7=Sun), and months the route flies if seasonal (1..12).
+  function routeInfo(o, d) {
+    const days = new Set();
+    for (const p of byRoute.get(`${o}>${d}`) || []) for (const x of p.days) days.add(x);
+    const m = routeMonths[`${o}-${d}`], ps = byRoute.get(`${o}>${d}`) || [];
+    // days learned from flight tracking may be incomplete: fewer days seen than the route's weekly flights
+    const perWeek = (T100.get(`${o}>${d}`)?.dm || 0) * 7 / 30;
+    const learning = ps.length > 0 && ps.every((p) => p.src.includes("live")) && days.size < 7 && days.size < Math.round(perWeek);
+    return { days: [...days].sort(), months: m ? [...m].map((c) => parseInt(c, 16)) : null, learning };
+  }
+
+  // Next dates after `date` with a flight there: nonstop by day of week, otherwise a timed connection.
+  function nextDates(o, d, date, max = 4) {
+    const out = [], info = routeInfo(o, d);
+    if (info.days.length) {
+      for (let i = 1; i <= 21 && out.length < max; i++) {
+        const day = addDays(date, i);
+        if (info.days.includes(isoDow(day))) out.push(day);
+      }
+      return out;
+    }
+    for (let i = 1; i <= 10 && out.length < max; i++) {
+      const day = addDays(date, i), r = destination(o, d, day);
+      if (r.nonstops.length || r.alternatives.length) out.push(day);
+    }
+    return out;
+  }
+
+  return { load, airports, mapView, destination, routeInfo, nextDates };
 })();
 if (typeof module !== "undefined") module.exports = Engine;
