@@ -84,12 +84,16 @@ def build_opensky(con, airports, covered):
     if df.empty:
         return []
     per_month = {(r[0], r[1]): r[2] for r in con.execute("SELECT origin, dest, departures_month FROM routes")}
+    # days of daily flight history we have; with 2+ weeks every weekday has been seen at least twice
+    coverage = con.execute("SELECT count(DISTINCT obs_date) FROM live_obs WHERE kind='history'").fetchone()[0]
     cutoff = df["first_seen"].max() - WINDOW_DAYS * 86400
     df = df[df["first_seen"] >= cutoff]
     out = []
     for (fn, o, d), g in df.groupby(["flight_no", "origin", "dest"]):
         if (fn, o, d) in covered or o not in airports or d not in airports:
             continue
+        if int(fn[2:]) >= 9800:
+            continue  # DL98xx/99xx: extra sections, delayed-flight renumbers, ferries (not scheduled)
         if (o, d) not in per_month and g["first_seen"].map(lambda t: t // 86400).nunique() < 2:
             continue  # route unknown to T-100 and seen only once: likely a charter or diversion
         tz_o, tz_d = ZoneInfo(airports[o]["timezone"]), ZoneInfo(airports[d]["timezone"])
@@ -101,7 +105,12 @@ def build_opensky(con, airports, covered):
         arr_min = int(round(arr_min / 5) * 5) % 1440
         block = int(sorted((g["last_seen"] - g["first_seen"]) / 60)[len(g) // 2])
         # A route Delta flies ~daily (per T-100) is assumed daily even if we've only seen it once
-        if per_month.get((o, d), 0) >= 26:
+        seen_days = len({x.date() for x in deps})
+        if coverage >= 14:
+            if seen_days < 2:
+                continue  # once in two weeks: a one-off, not a schedule
+            days = sorted({x.isoweekday() for x in deps})
+        elif per_month.get((o, d), 0) >= 26:
             days = list(range(1, 8))
         else:
             days = sorted({x.isoweekday() for x in deps})
