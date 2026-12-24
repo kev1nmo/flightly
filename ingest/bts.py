@@ -12,13 +12,15 @@ import zipfile
 from pathlib import Path
 
 import pandas as pd
-import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from app.db import RAW_DIR, connect, set_meta  # noqa: E402
+from app.db import RAW_DIR, connect, fetched_age_days, mark_fetched, set_meta  # noqa: E402
+from ingest import net  # noqa: E402
 
 PREZIP = "https://transtats.bts.gov/PREZIP/"
 FILE_RE = r"On_Time_Marketing_Carrier_On_Time_Performance_Beginning_January_2018_(\d{4})_(\d{1,2})\.zip"
+CHECKED = RAW_DIR / "bts_check"  # when BTS was last checked successfully (bts_check.fetched)
+CHECK_EVERY_DAYS = 7               # BTS publishes monthly
 DELTA_OPERATORS = {"DL", "9E", "OO", "YX"}
 
 COLS = {
@@ -40,7 +42,7 @@ COLS = {
 
 
 def available_months():
-    html = requests.get(PREZIP, timeout=60).text
+    html = net.get(PREZIP, timeout=60).text
     found = {(int(y), int(m)) for y, m in re.findall(FILE_RE, html)}
     return sorted(found)
 
@@ -51,13 +53,15 @@ def download(year, month):
     if not path.exists():
         url = f"{PREZIP}On_Time_Marketing_Carrier_On_Time_Performance_Beginning_January_2018_{year}_{month}.zip"
         print(f"Downloading {url}")
-        with requests.get(url, stream=True, timeout=600) as r:
-            r.raise_for_status()
+        with net.get(url, stream=True, timeout=120) as r:
             tmp = path.with_suffix(".part")
             with open(tmp, "wb") as f:
                 for chunk in r.iter_content(1 << 20):
                     f.write(chunk)
-            tmp.rename(path)
+        if not zipfile.is_zipfile(tmp):  # an error page or a cut-off download
+            tmp.unlink()
+            raise OSError(f"BTS did not return a valid zip for {year}-{month:02d}")
+        tmp.rename(path)
     return path
 
 
@@ -82,11 +86,34 @@ def load_month(path):
                "operator", "cancelled", "diverted", "arr_delay", "arr_del15", "distance"]]
 
 
+def saved_months():
+    return sorted(tuple(int(x) for x in p.stem.split("_")[1:]) for p in RAW_DIR.glob("bts_*_*.zip"))
+
+
+def refresh(months):
+    """Months to use: the newest on BTS (checked weekly), or the saved ones if BTS is down."""
+    saved = saved_months()[-months:]
+    if len(saved) == months and fetched_age_days(CHECKED) < CHECK_EVERY_DAYS:
+        return saved
+    try:
+        avail = available_months()
+        if not avail:
+            raise OSError("could not list BTS PREZIP files")
+        chosen = avail[-months:]
+        for y, m in chosen:
+            download(y, m)
+    except Exception as e:
+        if not saved:
+            raise
+        print("BTS not reachable, using saved months:", e)
+        return saved
+    mark_fetched(CHECKED)
+    return chosen
+
+
 def run(months=2):
-    avail = available_months()
-    if not avail:
-        raise SystemExit("Could not list BTS PREZIP files")
-    chosen = avail[-months:]
+    """Load the latest months. Returns days since BTS was last checked successfully."""
+    chosen = refresh(months)
     print("Using BTS months:", chosen)
     keep = {f"bts_{y}_{m}.zip" for y, m in chosen}
     for old in RAW_DIR.glob("bts_*.zip"):   # drop months we no longer use
@@ -104,6 +131,9 @@ def run(months=2):
     con.commit()
     set_meta(con, "bts_months", ",".join(f"{y}-{m:02d}" for y, m in chosen))
     print(f"Loaded {total} BTS rows")
+    if Path(f"{CHECKED}.fetched").exists():
+        return fetched_age_days(CHECKED)
+    return min(fetched_age_days(RAW_DIR / f"bts_{y}_{m}.zip") for y, m in chosen)  # never checked yet
 
 
 if __name__ == "__main__":

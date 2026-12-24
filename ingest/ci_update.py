@@ -16,6 +16,7 @@ from app.db import connect  # noqa: E402
 from ingest import airports, bts, build_schedule, export_static, history, opensky, t100  # noqa: E402
 
 KEEP_DAYS = 45
+STALE_DAYS = 60  # BTS unreachable this long: still publish, then fail the run so someone looks
 TABLES = {
     "live_obs.csv": ("live_obs", ["callsign", "flight_no", "origin", "dest", "obs_date", "dep_ts", "arr_ts", "kind"]),
     "partial.csv": ("history_partial", ["hex", "callsign", "origin", "dep_ts"]),
@@ -53,8 +54,7 @@ if __name__ == "__main__":
     state = Path(a.state)
 
     airports.run()
-    bts.run(2)
-    t100.run()
+    bts_age = max(bts.run(2), t100.run())
     for name, (table, cols) in TABLES.items():
         print(f"restored {name}:", load_table(table, cols, state / name))
     from app.db import get_meta, set_meta
@@ -81,3 +81,8 @@ if __name__ == "__main__":
 
     build_schedule.run()
     export_static.run(Path(a.out))
+
+    print(f"last successful BTS check: {bts_age:.0f} days ago")
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+            f.write(f"bts_stale={'true' if bts_age > STALE_DAYS else 'false'}\n")

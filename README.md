@@ -13,9 +13,10 @@ Times are inferred from flights Delta actually flew, so always confirm in the De
 
 ## How it stays up to date
 
-A GitHub Actions job (`.github/workflows/update.yml`) runs every hour:
+A GitHub Actions job (`.github/workflows/update.yml`) runs twice a day:
 
-1. Downloads new public data when it's published:
+1. Downloads new public data when it's published (BTS is checked weekly; if it's down, the saved copy is
+   used, and the run only fails after 60 days without a successful check):
    - **BTS On-Time (Marketing Carrier)**: every Delta-sold US domestic flight with scheduled times. Monthly, ~2 months behind.
    - **BTS T-100 Segment**: which routes Delta flies (incl. international) and how often. No times. ~4 months behind.
    - **OurAirports** + timezonefinder: airports, coordinates, time zones.
