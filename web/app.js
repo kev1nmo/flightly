@@ -58,6 +58,11 @@ function drawPath(layer, codes, style) {
   }
 }
 
+function updateBarInfo() {
+  const n = DATA.dests.filter((d) => d.kind === "nonstop").length;
+  const off = DATA.dests.filter((d) => d.kind === "nonstop" && d.timed && !d.flights.length).length;
+  $("#bar-info").textContent = `${n} nonstop · ${DATA.dests.length - n} with 1 stop${off ? ` · ${off} not flying this day` : ""}`;
+}
 // ---------------- load a map for an origin ----------------
 async function load() {
   const form = $("#bar");
@@ -74,10 +79,8 @@ async function load() {
   closePanel();
   draw();
   if (PHONE()) map.setView([origin.lat - 6, origin.lon], 3);
-  const n = DATA.dests.filter((d) => d.kind === "nonstop").length;
-  const off = DATA.dests.filter((d) => d.kind === "nonstop" && d.timed && !d.flights.length).length;
-  if (!$("#landing").hidden) fillDestList();
-  $("#bar-info").textContent = `${n} nonstop · ${DATA.dests.length - n} with 1 stop${off ? ` · ${off} not flying this day` : ""}`;
+  fillDestList();
+  updateBarInfo();
 }
 
 function draw() {
@@ -246,6 +249,7 @@ function openPanel(d, start) {
   const body = $("#panel-body");
   const wasOpen = !$("#panel").hidden && $("#panel").dataset.iata === d.iata;
   $("#panel").hidden = false; $("#panel").dataset.iata = d.iata;
+  $("#bar").to.value = d.iata;
   document.body.classList.add("panel-open");
   if (PHONE() && !wasOpen) {   // keep the route visible above the bottom sheet
     $("#panel").classList.remove("full");
@@ -311,7 +315,7 @@ function openPanel(d, start) {
   });
 }
 
-function closePanel() { $("#panel").hidden = true; $("#panel").dataset.iata = ""; document.body.classList.remove("panel-open"); pinLayer.clearLayers(); }
+function closePanel() { $("#panel").hidden = true; $("#panel").dataset.iata = ""; $("#bar").to.value = ""; document.body.classList.remove("panel-open"); pinLayer.clearLayers(); }
 // phone: tap the handle to make the sheet full height (and back)
 $("#grab").addEventListener("click", () => $("#panel").classList.toggle("full"));
 // closing the panel goes back to today if you were looking at another day
@@ -346,8 +350,22 @@ function resolveAirport(text) {
 }
 const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 
-$("#bar").addEventListener("submit", (e) => { e.preventDefault(); load(); });
+function goBarTo() {
+  const val = $("#bar").to.value.trim();
+  if (!val) { userClose(); if (DATA) updateBarInfo(); return; }
+  const hits = findDests(val);
+  if (!hits.length) { $("#bar-info").textContent = `No flights to "${val}"`; return; }
+  updateBarInfo();
+  hits.sort((a, b) => (a.kind === b.kind ? (b.per_day || 0) - (a.per_day || 0) : a.kind === "nonstop" ? -1 : 1));
+  showDest(hits[0]);
+}
+$("#bar").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (document.activeElement === $("#bar").to) goBarTo();
+  else load();
+});
 $("#bar").from.addEventListener("change", load);
+$("#bar").to.addEventListener("change", goBarTo);
 $("#bar").date.addEventListener("change", load);
 
 function ago(isoTime) {
