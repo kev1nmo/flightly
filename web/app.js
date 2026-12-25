@@ -395,7 +395,7 @@ function findDests(text) {
 }
 function showDest(d) {
   closeLanding();
-  if (!PHONE()) map.fitBounds([[origin.lat, origin.lon], [d.lat, d.lon]], { paddingTopLeft: [40, 90], paddingBottomRight: [innerWidth > 700 ? 420 : 40, innerWidth > 700 ? 40 : innerHeight * 0.62], maxZoom: 6 });
+  if (!PHONE()) map.fitBounds([[origin.lat, origin.lon], [d.lat, d.lon]], { paddingTopLeft: [40, 90], paddingBottomRight: [420, 40], maxZoom: 6 });
   openPanel(d);
 }
 go.addEventListener("submit", async (e) => {

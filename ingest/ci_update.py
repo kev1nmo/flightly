@@ -27,17 +27,23 @@ def load_table(table, cols, path):
     if not path.exists():
         return 0
     con = connect()
-    with open(path) as f:
-        rows = [tuple(r[c] or None for c in cols) for r in csv.DictReader(f)]
-    con.executemany(f"INSERT OR IGNORE INTO {table} VALUES ({','.join('?' * len(cols))})", rows)
-    con.commit()
-    return len(rows)
+    try:
+        with open(path) as f:
+            rows = [tuple(r[c] or None for c in cols) for r in csv.DictReader(f)]
+        con.executemany(f"INSERT OR IGNORE INTO {table} VALUES ({','.join('?' * len(cols))})", rows)
+        con.commit()
+        return len(rows)
+    finally:
+        con.close()
 
 
 def save_table(table, cols, path):
     con = connect()
-    where = f" WHERE dep_ts >= {int(time.time()) - KEEP_DAYS * 86400}" if table == "live_obs" else ""
-    rows = con.execute(f"SELECT {','.join(cols)} FROM {table}{where}").fetchall()
+    try:
+        where = f" WHERE dep_ts >= {int(time.time()) - KEEP_DAYS * 86400}" if table == "live_obs" else ""
+        rows = con.execute(f"SELECT {','.join(cols)} FROM {table}{where}").fetchall()
+    finally:
+        con.close()
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="") as f:
         w = csv.writer(f)
@@ -69,7 +75,7 @@ if __name__ == "__main__":
         print("opensky skipped:", e)
     try:
         history.run(token=os.environ.get("GITHUB_TOKEN"))
-    except Exception as e:  # never block the site update; the day is retried next hour
+    except Exception as e:  # never block the site update; the day is retried next run
         print("history skipped:", e)
     con = connect()
     last = get_meta(con, "history_last_day")

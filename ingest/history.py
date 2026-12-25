@@ -25,10 +25,6 @@ from pathlib import Path
 
 import requests
 
-socket_timeout = 120
-import socket  # noqa: E402
-socket.setdefaulttimeout(socket_timeout)  # a stalled download fails instead of hanging the job
-
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.db import RAW_DIR, connect, fetched_age_days, get_meta, mark_fetched, set_meta  # noqa: E402
 

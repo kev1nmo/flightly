@@ -273,7 +273,7 @@ def merge_tracked(con, bts, hist):
     add = [h for h in hist if (h[1], h[2]) in replace or
            ((h[1], h[2]) not in mainline and (h[0], h[1], h[2]) not in covered and
             ((h[1], h[2]) not in regional_routes or (h[1], h[2]) in route_days))]
-    return kept, add, (f"tracking replaces Sept schedule on {len(replace)} mainline routes; "
+    return kept, add, (f"tracking replaces BTS schedule on {len(replace)} mainline routes; "
                        f"{len(gone)} mainline routes not flown lately; BTS patterns {len(bts)} -> {len(kept)}")
 
 
@@ -281,9 +281,7 @@ def run():
     con = connect()
     airports = {r["iata"]: dict(r) for r in con.execute("SELECT * FROM airports")}
     bts, _ = build_bts(con)
-    covered = {(r[0], r[1], r[2]) for r in bts}
-    covered_routes = {(r[1], r[2]) for r in bts}
-    build_routes(con)  # tracking patterns use T-100 frequencies
+    nroutes = build_routes(con)  # tracking patterns use T-100 frequencies
     hist = build_opensky(con, airports, set())
     bts, hist, note = merge_tracked(con, bts, hist)
     print(note)
@@ -295,7 +293,6 @@ def run():
         "INSERT INTO flights (flight_no, origin, dest, dep_local, arr_local, block_minutes, days_of_week,"
         " operator, first_seen, last_seen, source, confidence, distance) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
         bts + osky + manual)
-    nroutes = build_routes(con)
     off = build_routes.off_season
     con.executemany("DELETE FROM flights WHERE origin=? AND dest=? AND source='bts'", list(off))
     print(f"Off-season (summer-only) routes hidden: {len(off)}")
