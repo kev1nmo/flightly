@@ -42,10 +42,9 @@ const map = L.map("map", {
   zoomControl: !TOUCH,
 }).setView([33.6, -84.4], TOUCH ? 3 : 4);
 
-L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
-  subdomains: "abcd",
+L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
   maxZoom: 12,
-  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
+  attribution: 'Tiles &copy; <a href="https://www.esri.com/">Esri</a>',
 }).addTo(map);
 
 // Dedicated pane underneath dots so route arcs & rings never cover airport markers
@@ -433,7 +432,6 @@ function openPanel(d, start) {
       const l = it.legs[0];
       const past = isPast(l.dep_utc);
       const small = `<span class="fn-tag">${esc(l.flight_no)}</span>` +
-        (!past && l.backups_later_today > 0 ? `<span class="backup-tag">${l.backups_later_today} later</span>` : "") +
         (past ? `<span class="past-tag">Departed</span>` : "");
       h += row(past ? " past" : "", span(tm(l.dep_local), tm(l.arr_local), plusDays(it)), dur(l.block_minutes), small);
     }

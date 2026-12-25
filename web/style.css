@@ -513,15 +513,6 @@ html, body {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-.backup-tag {
-  display: inline-block;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: #ecfdf5;
-  color: #047857;
-  font-size: 10.5px;
-  font-weight: 600;
-}
 .past-tag {
   font-size: 10.5px;
   color: var(--subtle);
