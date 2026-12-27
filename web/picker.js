@@ -130,7 +130,9 @@ const Picker = (() => {
     }
 
     input.addEventListener("focus", () => { open(); input.select(); });
-    input.addEventListener("click", open);
+    // until you type, clicking never leaves a cursor in the text: all of it stays selected, so typing replaces it
+    input.addEventListener("mouseup", (e) => { if (!typed) e.preventDefault(); });
+    input.addEventListener("click", () => { open(); if (!typed) input.select(); });
     input.addEventListener("input", () => { if (box.hidden) open(); typed = true; render(); place(); });
     // leaving without choosing puts back what was there, so the box never disagrees with the map
     input.addEventListener("blur", () => close(!opts.keepText));
