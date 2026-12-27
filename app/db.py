@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS airports (
     country_name TEXT,
     lat REAL,
     lon REAL,
-    timezone TEXT
+    timezone TEXT,
+    region TEXT          -- US state / Canadian province code, e.g. GA
 );
 CREATE INDEX IF NOT EXISTS airports_icao ON airports(icao);
 
@@ -156,6 +157,8 @@ def connect(path: Path = DB_PATH) -> sqlite3.Connection:
     con = sqlite3.connect(path, check_same_thread=False)
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
+    if "region" not in {r["name"] for r in con.execute("PRAGMA table_info(airports)")}:
+        con.execute("ALTER TABLE airports ADD COLUMN region TEXT")  # database from before regions
     return con
 
 

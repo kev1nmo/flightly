@@ -27,15 +27,15 @@
     <h1>Where do you want to go?</h1>
     <p class="tagline">Delta standby route map · free public schedule data</p>
     <form id="go" autocomplete="off">
-      <input name="to" list="dest-list" placeholder="City, airport or country" spellcheck="false" autofocus>
+      <input name="to" placeholder="City, airport or country" aria-label="Where to" spellcheck="false">
       <button type="submit">Explore</button>
     </form>
-    <datalist id="dest-list"></datalist>
     <div id="choices"></div>
     <div class="from">
       <span>Flying from</span>
-      <input name="from" form="go" list="airport-list" size="5" spellcheck="false">
+      <input name="from" form="go" aria-label="Flying from" spellcheck="false">
     </div>
+    <div id="saved" hidden></div>
     <button id="skip" type="button">Explore the full map <span aria-hidden="true">→</span></button>
   </div>
 </div>
@@ -48,12 +48,13 @@
     <span>Flightly</span>
   </button>
   <span class="sep" aria-hidden="true"></span>
-  <label class="field-from"><span>From</span><input name="from" list="airport-list" size="5" autocomplete="off" spellcheck="false"></label>
-  <label class="field-to"><span>To</span><input name="to" list="dest-list" placeholder="City or code" autocomplete="off" spellcheck="false"></label>
+  <label class="field-from"><span>From</span><input name="from" spellcheck="false"></label>
+  <button type="button" id="swap" title="Swap From and To" aria-label="Swap From and To">⇄</button>
+  <label class="field-to"><span>To</span><input name="to" placeholder="Anywhere" spellcheck="false"></label>
   <label class="field-date"><span>Date</span><input type="date" name="date"></label>
-  <div id="bar-info"></div>
+  <button type="button" id="board" title="All nonstop departures that day">Departures</button>
+  <div id="bar-info" aria-live="polite"></div>
 </form>
-<datalist id="airport-list"></datalist>
 
 <aside id="panel" hidden>
   <div id="grab" title="Expand"></div>
@@ -64,8 +65,8 @@
 <div id="legend">
   <button type="button" class="leg-item active" data-cat="ns" title="Toggle nonstop destinations"><i class="dot ns"></i>Nonstop</button>
   <button type="button" class="leg-item active" data-cat="nt" title="Toggle nonstop destinations with unknown times"><i class="dot nt"></i>Time unknown</button>
-  <button type="button" class="leg-item active" data-cat="os" title="Toggle 1-stop destinations"><i class="dot os"></i>1 stop</button>
-  <button type="button" class="leg-item active" data-cat="off" title="Toggle routes not flying today"><i class="dot off"></i>Not flying today</button>
+  <button type="button" class="leg-item active" data-cat="os" title="Toggle destinations with 1 or 2 stops"><i class="dot os"></i>1–2 stops</button>
+  <button type="button" class="leg-item active" data-cat="off" title="Toggle routes not flying on this date"><i class="dot off"></i>Not this day</button>
   <span id="data-note"></span>
   <div class="src">Data: <a href="https://www.transtats.bts.gov/" target="_blank" rel="noopener">US DOT/BTS</a> ·
     <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL 1.0 / CC0) ·
@@ -74,6 +75,7 @@
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="engine.js"></script>
+<script src="picker.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

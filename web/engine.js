@@ -5,7 +5,7 @@ const Engine = (() => {
   const MIN = 60000;
   const RULES = { minConn: 50, minConnCustoms: 90, maxConn: 600 };
   let historyDays = 0, routeMonths = {}, AP = {}, PAT = [], byOrigin = new Map(), byRoute = new Map(), T100 = new Map(), t100ByOrigin = new Map(), routeMonth = {};
-  const legCache = new Map();
+  const legCache = new Map(), ixCache = new Map();
 
   // ---------- time zones ----------
   const fmts = {};
@@ -50,8 +50,9 @@ const Engine = (() => {
   // ---------- load ----------
   function load(data) {
     AP = {};
-    for (const [iata, [name, city, country, country_name, lat, lon, tz]] of Object.entries(data.airports))
-      AP[iata] = { iata, name, city: (city || name).replace(/\s*\(.*?\)\s*/g, " ").split("/")[0].trim(), country, country_name, lat, lon, tz };
+    for (const [iata, [name, city, country, country_name, lat, lon, tz, region]] of Object.entries(data.airports))
+      AP[iata] = { iata, name, city: (city || name).replace(/\s*\(.*?\)\s*/g, " ").split("/")[0].trim(),
+        fullCity: city || "", region: region || "", country, country_name, lat, lon, tz };
     PAT = data.patterns.map(([fn, o, d, dep, block, days, op, src, ontime]) =>
       ({ fn, o, d, dep, block, days: new Set([...days].map(Number)), daysStr: days, op, src, ontime }));
     byOrigin = new Map(); byRoute = new Map(); T100 = new Map(); t100ByOrigin = new Map();
@@ -63,8 +64,11 @@ const Engine = (() => {
     routeMonth = data.route_month;
     routeMonths = data.route_months || {};
     historyDays = data.meta?.history_days || 0;
-    legCache.clear();
+    legCache.clear(); ixCache.clear();
   }
+
+  // The calendar date and minutes past midnight right now at an airport.
+  const todayAt = (c) => utcToLocal(Date.now(), AP[c]?.tz || Intl.DateTimeFormat().resolvedOptions().timeZone).slice(0, 10);
 
   function airports() {
     return Object.values(AP).map((a) => ({ ...a, weight: nonstopDests(a.iata).size, timed: byOrigin.get(a.iata)?.length || 0 }));
@@ -121,6 +125,19 @@ const Engine = (() => {
       hubs: [...hubs].sort((a, b) => (byOrigin.get(b)?.length || 0) - (byOrigin.get(a)?.length || 0)) }));
   }
 
+  // Places that take two changes, e.g. Sydney - Los Angeles - Atlanta - Savannah. `path` is the most
+  // frequent way there (its two connecting airports).
+  function twoStop(o, one) {
+    const near = new Set([o, ...nonstopDests(o), ...one.map((r) => r.dest)]), best = new Map();
+    const often = (a, b) => (byRoute.get(`${a}>${b}`) || []).reduce((n, p) => n + p.days.size, 0) || (T100.get(`${a}>${b}`)?.dm || 0) * 7 / 30;
+    for (const r of one) for (const d of nonstopDests(r.dest)) {
+      if (near.has(d)) continue;
+      const n = Math.min(often(r.hubs[0], r.dest), often(r.dest, d));
+      if (!(best.get(d)?.n >= n)) best.set(d, { n, path: [r.hubs[0], r.dest] });
+    }
+    return [...best].map(([d, { path }]) => ({ ...brief(d), dest: d, hubs: [path[0]], path }));
+  }
+
   function mapView(o, date) {
     const flights = new Map();
     for (const l of legsOn(date)) {
@@ -133,7 +150,9 @@ const Engine = (() => {
     const dests = [];
     for (const r of nonstops(o))
       dests.push({ ...r, kind: "nonstop", flights: (flights.get(r.iata) || []).sort((a, b) => a.dep_utc.localeCompare(b.dep_utc)) });
-    for (const r of oneStop(o)) dests.push({ ...r, kind: "onestop", hubs: r.hubs.slice(0, 8), flights: [] });
+    const one = oneStop(o);
+    for (const r of one) dests.push({ ...r, kind: "onestop", hubs: r.hubs.slice(0, 8), flights: [] });
+    for (const r of twoStop(o, one)) dests.push({ ...r, kind: "twostop", flights: [] });
     return { origin: brief(o), date, dests: dests.filter((x) => x.lat != null) };
   }
 
@@ -149,6 +168,15 @@ const Engine = (() => {
     }
     return { idx, nbrs, preds };
   }
+  // all flights over several days, indexed by route; kept for the last few date windows
+  function indexFor(days) {
+    const k = days.join();
+    if (!ixCache.has(k)) {
+      ixCache.set(k, index(days.flatMap(legsOn)));
+      if (ixCache.size > 8) ixCache.delete(ixCache.keys().next().value);
+    }
+    return ixCache.get(k);
+  }
   function minConn(prev) {
     const at = AP[prev.p.d]?.country, from = AP[prev.p.o]?.country;
     return at === "US" && from && from !== "US" ? RULES.minConnCustoms : RULES.minConn;
@@ -162,10 +190,9 @@ const Engine = (() => {
     return lo < list.length && list[lo].dep <= latest ? list[lo] : null;
   }
   function itineraries(o, dest, start, end, days, maxStops = 2) {
-    const ix = index(days.flatMap(legsOn)), out = [];
-    for (const [k, v] of ix.idx) {
-      if (!k.startsWith(o + ">")) continue;
-      for (const l1 of v) {
+    const ix = indexFor(days), out = [];
+    for (const first of ix.nbrs.get(o) || []) {
+      for (const l1 of ix.idx.get(`${o}>${first}`)) {
         if (l1.dep < start || l1.dep > end) continue;
         const a = l1.p.d;
         if (a === dest) { out.push([l1]); continue; }
@@ -207,17 +234,38 @@ const Engine = (() => {
 
   function dayWindow(o, date) {
     const tz = tzOf(o);
-    return { start: localToUtc(date, 0, tz), end: localToUtc(addDays(date, 1), 0, tz),
+    return { date, start: localToUtc(date, 0, tz), end: localToUtc(addDays(date, 1), 0, tz),
       days: [-1, 0, 1, 2].map((n) => addDays(date, n)) };
   }
 
-  function untimedOptions(o, dest, w) {
+  // The flight out of the origin has no known time (e.g. Curacao-Atlanta): show how often it goes and
+  // the flights onward that day, without claiming which of them connect.
+  function untimedStarts(o, dest, w) {
     const out = [];
+    for (const t of t100ByOrigin.get(o) || []) {
+      if (t.d === dest || byRoute.has(`${o}>${t.d}`)) continue;
+      const known = byRoute.has(`${t.d}>${dest}`), t2 = T100.get(`${t.d}>${dest}`);
+      const onward = (indexFor(w.days).idx.get(`${t.d}>${dest}`) || []).filter((l) => l.ld === w.date).map((l) => legJson(l, indexFor(w.days)));
+      let via = [];
+      if (known ? !onward.length : !t2) {   // no direct flight onward: change planes once more
+        const { its, ix } = itineraries(t.d, dest, w.start, w.end, w.days, 1);
+        via = pareto(its.filter((r) => r.length === 2 && r[0].p.d !== o)).slice(0, 5).map((r) => itinJson(r, ix));
+        if (!via.length) continue;
+      }
+      out.push({ gateway: t.d, nonstop: false, start: untimedLeg(t), final: known || !t2 ? null : untimedLeg(t2), onward, via, feeders: [] });
+    }
+    return out.sort((a, b) => (b.onward.length - a.onward.length) || (a.via.length - b.via.length) || (b.start.departures_month - a.start.departures_month));
+  }
+  const untimedLeg = (t) => ({ from: t.o, to: t.d, departures_month: t.dm, per_day: Math.round(t.dm / 30 * 10) / 10,
+    period: t.period, block_minutes: t.ramp, aircraft: t.aircraft, seasonal: t.seasonal });
+
+  function untimedOptions(o, dest, w) {
+    const out = untimedStarts(o, dest, w);
     for (const t of T100.values()) {
       if (t.d !== dest || byRoute.has(`${t.o}>${dest}`)) continue;
-      const final = { from: t.o, to: dest, departures_month: t.dm, per_day: Math.round(t.dm / 30 * 10) / 10,
-        period: t.period, block_minutes: t.ramp, aircraft: t.aircraft, seasonal: t.seasonal };
+      const final = untimedLeg(t);
       if (t.o === o) { out.push({ gateway: t.o, nonstop: true, final, feeders: [] }); continue; }
+      if (out.some((u) => u.gateway === t.o)) continue;
       const { its: all, ix } = itineraries(o, t.o, w.start, w.end, w.days, 1);
       const its = pareto(all);
       if (!its.length) continue;
@@ -305,6 +353,6 @@ const Engine = (() => {
     return out;
   }
 
-  return { load, airports, mapView, destination, routeInfo, nextDates, availability };
+  return { load, airports, mapView, destination, routeInfo, nextDates, availability, todayAt };
 })();
 if (typeof module !== "undefined") module.exports = Engine;

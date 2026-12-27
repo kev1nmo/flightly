@@ -214,6 +214,12 @@ def build_routes(con):
     season_start = min(season)
     rows, off = [], set()
     for (o, d), g in t.groupby(["origin", "dest"]):
+        # keep months with real scheduled service only: strays are diversions or charters (scheduled = 0),
+        # and must not make a route look summer-only or hide a winter route
+        per = g.groupby("period")[["departures_performed", "departures_scheduled"]].sum().min(axis=1)
+        g = g[g["period"].isin(per[per >= 4].index)]
+        if g.empty:
+            continue
         last = g["period"].max()
         in_season = g["period"].isin(season).any()
         if last in recent and not in_season and (g["period"] < season_start).any():
@@ -228,8 +234,6 @@ def build_routes(con):
             continue
         lg = g[g["period"] == last]
         deps = lg["departures_performed"].sum()
-        if deps < 4:
-            continue
         ramp = lg["ramp_minutes"].sum() / deps if deps else None
         by_ac = lg.groupby("aircraft_type")["departures_performed"].sum().sort_values(ascending=False)
         aircraft = ", ".join(ac.get(c, c) for c in by_ac.index[:3])
@@ -247,6 +251,10 @@ def build_routes(con):
             rows.append((r.origin, r.dest, round(float(r.per_week) * 30 / 7, 1), f"since {r.since}",
                          round(haversine_mi(la, lo, lb, lob)), float(r.block_minutes) if r.block_minutes else None,
                          r.aircraft, "DL", 0))
+    # An airport Delta flies to but with too few recorded departures: it does fly back, so mirror the
+    # inbound route (time not known) rather than leave the airport without any way out.
+    outbound = {r[0] for r in rows} | {r[0] for r in con.execute("SELECT DISTINCT origin FROM bts_obs")}
+    rows += [(r[1], r[0], *r[2:5], None, *r[6:]) for r in rows if r[1] not in outbound]
     con.executemany("INSERT INTO routes VALUES (?,?,?,?,?,?,?,?,?)", rows)
     build_routes.off_season = off
     return len(rows)
@@ -294,7 +302,9 @@ def run():
         " operator, first_seen, last_seen, source, confidence, distance) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
         bts + osky + manual)
     off = build_routes.off_season
-    con.executemany("DELETE FROM flights WHERE origin=? AND dest=? AND source='bts'", list(off))
+    # T-100 here covers Delta and Endeavor only, so it says nothing about SkyWest/Republic flights
+    con.executemany("DELETE FROM flights WHERE origin=? AND dest=? AND source='bts' "
+                    "AND operator IN ('DL','9E')", list(off))
     print(f"Off-season (summer-only) routes hidden: {len(off)}")
     con.commit()
     set_meta(con, "built_at", datetime.now().isoformat(timespec="minutes"))

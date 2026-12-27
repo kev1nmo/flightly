@@ -8,6 +8,7 @@ const COLORS = {
   nsGlow: "#3b82f6",
   nt: "#f59e0b",
   os: "#8b5cf6",
+  violet: "#8b5cf6",
   hover: "#e11d48",
   hoverGlow: "#fb7185",
 };
@@ -37,7 +38,7 @@ const isVisible = (d) => activeCats.has(destCat(d));
 const TOUCH = matchMedia("(hover: none)").matches;
 const PHONE = () => innerWidth <= 700;
 const map = L.map("map", {
-  worldCopyJump: true,
+  minZoom: 2,
   renderer: L.canvas({ tolerance: TOUCH ? 12 : 2 }),
   zoomControl: !TOUCH,
 }).setView([33.6, -84.4], TOUCH ? 3 : 4);
@@ -64,20 +65,25 @@ function arc(a, b, n = 40) {
   const [p1, l1, p2, l2] = [a[0] * r, a[1] * r, b[0] * r, b[1] * r];
   const d = 2 * Math.asin(Math.sqrt(Math.sin((p2 - p1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin((l2 - l1) / 2) ** 2));
   if (!d) return [a, b];
-  const pts = []; let prev = null;
+  const pts = []; let prev = a[1];   // start from the given longitude: it may be past 180
   for (let i = 0; i <= n; i++) {
     const f = i / n, A = Math.sin((1 - f) * d) / Math.sin(d), B = Math.sin(f * d) / Math.sin(d);
     const x = A * Math.cos(p1) * Math.cos(l1) + B * Math.cos(p2) * Math.cos(l2);
     const y = A * Math.cos(p1) * Math.sin(l1) + B * Math.cos(p2) * Math.sin(l2);
     const z = A * Math.sin(p1) + B * Math.sin(p2);
     let lon = Math.atan2(y, x) * d2;
-    if (prev != null) { while (lon - prev > 180) lon -= 360; while (lon - prev < -180) lon += 360; }
+    while (lon - prev > 180) lon -= 360;
+    while (lon - prev < -180) lon += 360;
     prev = lon;
     pts.push([Math.atan2(z, Math.hypot(x, y)) * d2, lon]);
   }
   return pts;
 }
-const ll = (c) => { const a = c === origin.iata ? origin : AIRPORTS[c]; return a ? [a.lat, a.lon] : null; };
+// Draw every airport on the side of the world closest to the origin, so Sydney-Los Angeles is one
+// line across the Pacific and not a dot on the far side of the map.
+const nearLon = (lon) => (lon - origin.lon > 180 ? lon - 360 : lon - origin.lon < -180 ? lon + 360 : lon);
+const at = (a) => [a.lat, nearLon(a.lon)];
+const ll = (c) => { const a = c === origin.iata ? origin : AIRPORTS[c]; return a ? at(a) : null; };
 function drawPath(layer, codes, style, n = 40) {
   let start = ll(codes[0]);
   for (let i = 0; i < codes.length - 1; i++) {
@@ -109,38 +115,93 @@ function drawHubRing(layer, code, color = COLORS.violet) {
 }
 
 function updateBarInfo() {
+  $("#swap").disabled = !openDest();
   const n = DATA.dests.filter((d) => d.kind === "nonstop").length;
   const off = DATA.dests.filter((d) => d.kind === "nonstop" && d.timed && !d.flights.length).length;
   const os = DATA.dests.length - n;
   $("#bar-info").innerHTML =
     `<span class="stat-pill ns">${n} nonstop</span>` +
-    `<span class="stat-pill os">${os} 1-stop</span>` +
-    (off ? `<span class="stat-pill off">${off} off today</span>` : "");
+    `<span class="stat-pill os">${os} with stops</span>` +
+    (off ? `<span class="stat-pill off">${off} not this day</span>` : "");
 }
 function syncDateHighlight() {
   $("#bar").date.classList.toggle("alt-date", $("#bar").date.value !== today());
 }
 
 // ---------------- load a map for an origin ----------------
-async function load() {
-  const form = $("#bar");
-  const code = resolveAirport(form.from.value);
-  if (!code) { $("#bar-info").innerHTML = `<span class="stat-pill msg">Unknown airport</span>`; return; }
-  form.from.value = code;
-  localStorage.setItem("home", code);
-  syncDateHighlight();
-  $("#bar-info").textContent = "Loading…";
-  try {
-    DATA = Engine.mapView(code, form.date.value);
-  } catch (e) { $("#bar-info").innerHTML = `<span class="stat-pill msg">${esc(e.message)}</span>`; return; }
-  origin = DATA.origin;
+// Shows the map from `code` on the chosen date. "Today" is today's date at that airport.
+function load(code = origin.iata) {
+  const date = $("#bar").date, moved = code !== origin?.iata;
+  const wasToday = !date.value || date.value <= today();
+  origin = AIRPORTS[code];
+  date.min = today();
+  if (wasToday || date.value < today()) date.value = today();
+  DATA = Engine.mapView(code, date.value);
   destCache.clear();
-  closePanel();
+  $("#bar").from.value = code;
+  go.from.value = fromText(origin);
+  store("home", code);
+  syncDateHighlight();
+  hidePanel();
   draw();
-  if (PHONE()) map.setView([origin.lat - 6, origin.lon], 3);
-  fillDestList();
+  if (moved) frameOrigin();
   updateBarInfo();
 }
+
+// Start from another airport: from the pickers, the swap button, "Return" or a link.
+function setOrigin(code, destIata) {
+  store("recent", [code, ...recent().filter((c) => c !== code)].slice(0, 5).join(" "));
+  load(code);
+  const d = destIata && DATA.dests.find((x) => x.iata === destIata);
+  if (d) showDest(d); else syncUrl();
+  return !!d;
+}
+// Zoom to fit where the nonstops go; far-flung outliers don't count.
+function frameOrigin() {
+  if (PHONE()) return map.setView([origin.lat - 6, origin.lon], 3);
+  const ns = DATA.dests.filter((d) => d.kind === "nonstop").sort((a, b) => a.distance - b.distance);
+  const pts = ns.slice(0, Math.max(1, Math.ceil(ns.length * 0.8))).map(at);
+  map.fitBounds([at(origin), ...pts], { paddingTopLeft: [60, 90], paddingBottomRight: [60, 80], maxZoom: 5 });
+}
+
+// saved on this device only; private browsing may refuse
+function store(k, v) { try { localStorage.setItem(k, v); } catch { /* not saved */ } }
+function stored(k) { try { return localStorage.getItem(k); } catch { return null; } }
+const recent = () => (stored("recent") || "").split(" ").filter((c) => AIRPORTS[c]);
+
+// trips starred in the panel, e.g. ["ATL-LHR"]
+const saved = () => (stored("saved") || "").split(" ").filter((t) => t.split("-").length === 2 && t.split("-").every((c) => AIRPORTS[c]));
+
+// ---------------- links: #ATL, #ATL-LHR, #ATL-LHR-2026-12-28 ----------------
+const openDest = () => DATA?.dests.find((x) => x.iata === $("#panel").dataset.iata) || null;
+function urlFor() {
+  const date = $("#bar").date.value;
+  return `#${[origin.iata, openDest()?.iata, date !== today() ? date : null].filter(Boolean).join("-")}`;
+}
+let urlLock = false;   // true while following a link or the back button
+function syncUrl() {
+  const u = urlFor();
+  if (urlLock || u === location.hash || !$("#landing").hidden) return;
+  // a new place is a step the back button undoes; changing the day isn't
+  const places = (h) => h.slice(1).split("-").filter((x) => /^[A-Z]{3}$/.test(x)).join();
+  history[places(u) === places(location.hash) ? "replaceState" : "pushState"](null, "", u);
+}
+function followUrl() {
+  const m = location.hash.toUpperCase().match(/^#([A-Z]{3})(?:-([A-Z]{3}))?(?:-(\d{4}-\d\d-\d\d))?$/);
+  if (!m || !AIRPORTS[m[1]]) return false;
+  urlLock = true;
+  try {
+    $("#landing").hidden = true;
+    if (m[1] !== origin?.iata) load(m[1]);
+    const day = m[3] && m[3] > today() && !isNaN(Date.parse(m[3])) ? m[3] : today();
+    if (day !== $("#bar").date.value) { $("#bar").date.value = day; load(); }
+    const d = m[2] && DATA.dests.find((x) => x.iata === m[2]);
+    if (d) showDest(d); else hidePanel();
+    if (m[2] && !d) say(`No route from ${m[1]} to ${m[2]}`);
+  } finally { urlLock = false; }
+  return true;
+}
+const say = (msg) => { $("#bar-info").innerHTML = `<span class="stat-pill msg">${esc(msg)}</span>`; };
 
 function draw() {
   ambientLayer.clearLayers();
@@ -174,14 +235,15 @@ function draw() {
     const ns = cat !== "os";
     const off = cat === "off";
     const color = cat === "ns" ? COLORS.ns : cat === "nt" ? COLORS.nt : cat === "off" ? COLORS.ns : COLORS.os;
-    const radius = (ns ? Math.min(9.5, 4.3 + Math.sqrt(d.per_day || 0.3) * 1.35) - (off ? 0.5 : 0) : 3.9) * scale;
-    const m = L.circleMarker([d.lat, d.lon], {
+    const far = d.kind === "twostop";
+    const radius = (far ? 3.1 : ns ? Math.min(9.5, 4.3 + Math.sqrt(d.per_day || 0.3) * 1.35) - (off ? 0.5 : 0) : 3.9) * scale;
+    const m = L.circleMarker(at(d), {
       interactive: !TOUCH,
       radius,
       color: off ? color : "#fff",
       weight: off ? 2.2 : (ns ? 1.4 : 1),
       fillColor: off ? "#fff" : color,
-      fillOpacity: off ? 0.94 : (ns ? 0.94 : 0.88),
+      fillOpacity: off ? 0.94 : far ? 0.55 : (ns ? 0.94 : 0.88),
     }).addTo(dotLayer);
 
     if (!TOUCH) {
@@ -190,7 +252,7 @@ function draw() {
       m.on("mouseout", () => lineLayer.clearLayers());
     }
     m.on("click", (e) => { L.DomEvent.stopPropagation(e); openPanel(d); });
-    L.marker([d.lat, d.lon], {
+    L.marker(at(d), {
       interactive: false,
       icon: L.divIcon({ className: "lbl", html: esc(d.iata), iconSize: null, iconAnchor: [-7, 6] }),
     }).addTo(labelLayer);
@@ -232,7 +294,7 @@ document.querySelectorAll("#legend .leg-item").forEach((btn) => {
 });
 
 // ---------------- formatting ----------------
-const isPast = (depUtc) => $("#bar").date.value === today() && new Date(depUtc) < new Date();
+const isPast = (depUtc) => new Date(depUtc) < new Date();
 const city = (code) => (code === origin?.iata ? origin.city : AIRPORTS[code]?.city) || code;
 const place = (d) => `${esc(d.city)}${d.country !== "US" && d.country_name !== d.city ? `, ${esc(d.country_name)}` : ""}`;
 
@@ -261,9 +323,9 @@ function monthsText(ms) {   // [1,2,3,12] -> "Dec–Mar"
   return runs.map(([a, b]) => (a === b ? MON[a] : `${MON[a]}–${MON[b]}`)).join(", ");
 }
 const shortDate = (day) => new Date(day + "T12:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
-async function goDate(day, iata, start) {
+function goDate(day, iata, start) {
   $("#bar").date.value = day;
-  await load();
+  load();
   const d = DATA.dests.find((x) => x.iata === iata);
   if (d) openPanel(d, start);
 }
@@ -279,6 +341,7 @@ function scheduleHtml(d, r, none, start) {
   if (ns && d.timed) flies = daysText(info.days) + (info.learning ? ` so far (${freq(d.per_day, d.flights_per_month)})` : "");
   else if (ns) flies = d.per_day >= 0.9 ? "Every day (time not known)" : `${freq(d.per_day, d.flights_per_month)}, days not known`;
   else if (av) flies = okDays.length ? `${daysText(okDays)} (with a connection)` : "No connection in the next 7 days";
+  else if (gwOnly && r.untimed[0].start) { const f = r.untimed[0].start; flies = `${f.per_day >= 0.9 ? "Every day" : freq(f.per_day, f.departures_month)} via ${city(f.to)} (time not known)`; }
   else if (gwOnly) { const f = r.untimed[0].final; flies = f.per_day >= 0.9 ? `Every day from ${r.untimed[0].gateway} (time not known)` : `${freq(f.per_day, f.departures_month)} from ${r.untimed[0].gateway}, days not known`; }
   else flies = "Not known";
   const lines = [["Flies", esc(flies)]];
@@ -312,7 +375,8 @@ function tipHtml(d) {
   const head = `<div class="h"><span>${place(d)}</span><span class="code">${esc(d.iata)}</span></div>`;
   let body;
   if (d.kind === "nonstop" && d.flights.length) {
-    const fs = d.flights, shown = fs.slice(0, 6);
+    const left = d.flights.filter((f) => !isPast(f.dep_utc));
+    const fs = left.length ? left : d.flights, shown = fs.slice(0, 6);   // today: only what can still be caught
     const ri = Engine.routeInfo(origin.iata, d.iata);
     body = `<div class="k ns">Nonstop · ${dur(d.duration_min)} · ${esc(daysText(ri.days))}${ri.learning ? " so far" : ""}</div>` +
       shown.map((f) => `<div class="tr${pastCls(f.dep_utc)}">${span(t12(f.dep), t12(f.arr), f.plus)}</div>`).join("") +
@@ -327,8 +391,9 @@ function tipHtml(d) {
     const c = destCache.get(d.iata);
     const opts = c ? c.alternatives.flatMap((g) => g.options.slice(0, 2).map((o) => ({ o, g })))
       .sort((a, b) => a.o.dep_utc.localeCompare(b.o.dep_utc)).slice(0, 5) : [];
-    body = `<div class="k os">1 stop · via ${esc(d.hubs.slice(0, 2).map(city).join(" or "))}</div>` +
+    body = `<div class="k os">${stopsText(d)} · via ${esc(d.path ? d.path.map(city).join(" + ") : d.hubs.slice(0, 2).map(city).join(" or "))}</div>` +
       (opts.length ? opts.map(({ o }) => `<div class="tr${pastCls(o.dep_utc)}">${span(tm(o.dep_local), tm(o.arr_local), plusDays(o))} <span class="via">${esc(o.via.join(", "))}</span></div>`).join("")
+        : c?.untimed.length ? `<div class="tr">Some times not known</div>`
         : c && !c.alternatives.length ? `<div class="tr">No connection this day</div><div class="more">Click to see other dates</div>` : "");
   }
   return `<div class="tip">${head}${body}<div class="more">${cat === "os" ? "Click for connections & dates" : "Click for details"}</div></div>`;
@@ -339,12 +404,12 @@ function hover(d, marker) {
   if (d.kind === "nonstop") {
     drawGlowingPath(lineLayer, [origin.iata, d.iata], { color: COLORS.hover, weight: 2.5, opacity: 0.95 }, COLORS.hoverGlow, 7, 0.25);
   } else {
-    for (const h of d.hubs.slice(0, 2)) {
-      drawGlowingPath(lineLayer, [origin.iata, h, d.iata], { color: COLORS.violet, weight: 2, opacity: 0.88, dashArray: "5 5" }, COLORS.violet, 6, 0.18);
-      drawHubRing(lineLayer, h, COLORS.violet);
+    for (const via of d.path ? [d.path] : d.hubs.slice(0, 2).map((h) => [h])) {
+      drawGlowingPath(lineLayer, [origin.iata, ...via, d.iata], { color: COLORS.violet, weight: 2, opacity: 0.88, dashArray: "5 5" }, COLORS.violet, 6, 0.18);
+      for (const h of via) drawHubRing(lineLayer, h, COLORS.violet);
     }
   }
-  if (d.kind === "onestop" && !destCache.has(d.iata)) {
+  if (d.kind !== "nonstop" && !destCache.has(d.iata)) {
     fetchDest(d.iata);
     if (marker.isTooltipOpen()) marker.setTooltipContent(tipHtml(d));
   }
@@ -357,6 +422,7 @@ function fetchDest(code) {
 
 // ---------------- click: panel ----------------
 function firstLeg(u) {
+  if (u.start) return row("", `${esc(origin.iata)} → ${esc(u.gateway)}`, dur(u.start.block_minutes), `${freq(u.start.per_day, u.start.departures_month)}, time not known`);
   const ns = DATA.dests.find((x) => x.iata === u.gateway && x.kind === "nonstop");
   if (ns?.flights.length) {
     const left = ns.flights.filter((f) => !isPast(f.dep_utc)).length;
@@ -367,12 +433,23 @@ function firstLeg(u) {
     o.legs.length > 1 ? legsHtml(o) : `<span class="fn-tag">${esc(o.legs[0].flight_no)}</span><span>to ${esc(u.gateway)}</span>`)).join("");
 }
 
+function lastLeg(u, d) {
+  const f = u.final;
+  if (f) return row("", `${esc(u.gateway)} → ${esc(d.iata)}`, dur(f.block_minutes), `${freq(f.per_day, f.departures_month)}, time not known`);
+  if (u.via.length) return u.via.map((o) => row(pastCls(o.dep_utc), span(tm(o.dep_local), tm(o.arr_local), plusDays(o)), dur(o.duration_min), legsHtml(o))).join("");
+  const left = u.onward.filter((l) => !isPast(l.dep_utc));
+  return row("", `${esc(u.gateway)} → ${esc(d.iata)}`, dur(u.onward[0].block_minutes),
+    left.length ? `${left.length} flight${left.length > 1 ? "s" : ""}: ${left.map((l) => tm(l.dep_local)).join(", ")}` : "No more flights today");
+}
+
+const stopsText = (d) => (d.kind === "twostop" ? "2 stops" : "1 stop");
+
 function kindBadgeHtml(d) {
   const cat = destCat(d);
   if (cat === "ns") return `<span class="kind-badge ns">Nonstop</span>`;
   if (cat === "nt") return `<span class="kind-badge nt">Time unknown</span>`;
-  if (cat === "off") return `<span class="kind-badge off">Off today</span>`;
-  return `<span class="kind-badge os">1 stop</span>`;
+  if (cat === "off") return `<span class="kind-badge off">Not this day</span>`;
+  return `<span class="kind-badge os">${stopsText(d)}</span>`;
 }
 
 // strip of 7 days: starts a few days before the chosen date (never before today)
@@ -383,11 +460,13 @@ function openPanel(d, start) {
   const wasOpen = !$("#panel").hidden && $("#panel").dataset.iata === d.iata;
   $("#panel").hidden = false; $("#panel").dataset.iata = d.iata;
   $("#bar").to.value = d.iata;
+  $("#swap").disabled = false;
+  syncUrl();
   document.body.classList.add("panel-open");
   if (PHONE() && !wasOpen) {
     $("#panel").classList.remove("full");
     const top = $("#bar").getBoundingClientRect().bottom + 16;
-    map.fitBounds([[origin.lat, origin.lon], [d.lat, d.lon]],
+    map.fitBounds([at(origin), at(d)],
       { paddingTopLeft: [30, top], paddingBottomRight: [30, innerHeight * 0.55 + 20], maxZoom: 6 });
   }
   const r = fetchDest(d.iata);
@@ -401,7 +480,7 @@ function openPanel(d, start) {
     drawGlowingPath(pinLayer, [origin.iata, d.iata], { color: COLORS.ns, weight: 3, opacity: 0.95 }, COLORS.nsGlow, 8, 0.26);
   }
   // glowing selection halo on destination
-  L.circleMarker([d.lat, d.lon], {
+  L.circleMarker(at(d), {
     renderer: routeRenderer,
     pane: "routes",
     interactive: false,
@@ -421,6 +500,12 @@ function openPanel(d, start) {
     </div>
     <h2>${place(d)}</h2>
     <div class="sub">From ${esc(origin.city)} · ${esc(dateTxt)} · local times</div>
+    <div class="acts">
+      <button type="button" data-act="return">⇄ Return</button>
+      <button type="button" data-act="from">Map from ${esc(d.iata)}</button>
+      <button type="button" data-act="save"></button>
+      <button type="button" data-act="share">Share</button>
+    </div>
   </div>`;
   const none = !r.nonstops.length && !r.alternatives.length && !r.untimed.length;
   h += scheduleHtml(d, r, none, start);
@@ -443,7 +528,7 @@ function openPanel(d, start) {
   // Connecting: one group per connecting city
   const gw = r.untimed.filter((u) => !u.nonstop);
   if (r.alternatives.length || gw.length) {
-    h += `<h3>${r.nonstops.length || (d.kind === "nonstop" && !d.timed) ? "Connecting options" : "1 stop"}</h3>`;
+    h += `<h3>${r.nonstops.length || (d.kind === "nonstop" && !d.timed) ? "Connecting options" : stopsText(d)}</h3>`;
     r.alternatives.forEach((g, i) => {
       h += `<details class="grp" data-i="${i}"${i === 0 && !r.nonstops.length ? " open" : ""}>
         <summary><span class="t">via ${esc(g.via.map(city).join(" + "))}</span><span class="dur">${g.options_today} option${g.options_today > 1 ? "s" : ""} · from ${dur(g.fastest_min)}</span></summary>
@@ -452,11 +537,10 @@ function openPanel(d, start) {
       </details>`;
     });
     gw.forEach((u) => {
-      const f = u.final;
       h += `<details class="grp"${!r.alternatives.length && u === gw[0] ? " open" : ""}>
         <summary><span class="t">via ${esc(city(u.gateway))}</span><span class="dur">time unknown</span></summary>
         ${firstLeg(u)}
-        ${row("", `${esc(u.gateway)} → ${esc(d.iata)}`, dur(f.block_minutes), `${freq(f.per_day, f.departures_month)}, time not known`)}
+        ${lastLeg(u, d)}
       </details>`;
       drawPath(pinLayer, [origin.iata, u.gateway, d.iata], { interactive: false, color: COLORS.nt, weight: 1.8, opacity: 0.72, dashArray: "5 5" });
       drawHubRing(pinLayer, u.gateway, COLORS.nt);
@@ -464,9 +548,21 @@ function openPanel(d, start) {
   }
   h += `<div class="note">${NOTE}</div>`;
   body.innerHTML = h;
-  body.scrollTop = 0;
+  $("#panel").scrollTop = 0;
 
-  body.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => { const y = body.scrollTop; openPanel(d, b.dataset.start); body.scrollTop = y; }));
+  const save = body.querySelector("[data-act=save]"), trip = `${origin.iata}-${d.iata}`;
+  const showSaved = () => { const on = saved().includes(trip); save.textContent = on ? "★ Saved" : "☆ Save"; save.setAttribute("aria-pressed", on); };
+  showSaved();
+  save.addEventListener("click", () => {
+    const rest = saved().filter((t) => t !== trip);
+    store("saved", (rest.length < saved().length ? rest : [trip, ...rest]).slice(0, 12).join(" "));
+    showSaved();
+  });
+  body.querySelector("[data-act=return]").addEventListener("click", () => goReturn(d.iata));
+  body.querySelector("[data-act=from]").addEventListener("click", () => setOrigin(d.iata));
+  body.querySelector("[data-act=share]").addEventListener("click", (e) => share(d, e.currentTarget));
+
+  body.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => { const y = $("#panel").scrollTop; openPanel(d, b.dataset.start); $("#panel").scrollTop = y; }));
   body.querySelectorAll(".chip, .day").forEach((b) => b.addEventListener("click", () =>
     goDate(b.dataset.day, d.iata, b.classList.contains("day") ? start : undefined)));
   body.querySelectorAll(".grp[data-i]").forEach((el) => {
@@ -480,11 +576,60 @@ function openPanel(d, start) {
   });
 }
 
-function closePanel() { $("#panel").hidden = true; $("#panel").dataset.iata = ""; $("#bar").to.value = ""; document.body.classList.remove("panel-open"); pinLayer.clearLayers(); }
+function hidePanel() {
+  $("#panel").hidden = true; $("#panel").dataset.iata = ""; $("#bar").to.value = ""; $("#swap").disabled = true;
+  document.body.classList.remove("panel-open"); pinLayer.clearLayers(); lineLayer.clearLayers();
+}
+// Swap From and To, keeping the date.
+function goReturn(iata) {
+  const from = origin.iata;
+  if (!setOrigin(iata, from)) say(`No route from ${iata} back to ${from}`);
+}
+async function share(d, btn) {
+  const url = location.href.split("#")[0] + urlFor(), title = `${origin.city} to ${d.city} · Flightly`;
+  try {
+    if (TOUCH && navigator.share) return await navigator.share({ title, url });
+    await navigator.clipboard.writeText(url);
+    btn.textContent = "Link copied";
+  } catch (e) {
+    if (e.name === "AbortError") return;
+    btn.textContent = "Copy the address bar";
+  }
+  setTimeout(() => { btn.textContent = "Share"; }, 2000);
+}
+
+// ---------------- departures board: every nonstop that day, next to leave first ----------------
+function openBoard(all) {
+  hidePanel();
+  $("#panel").hidden = false; document.body.classList.add("panel-open");
+  const fs = DATA.dests.flatMap((d) => d.flights.map((f) => ({ d, f }))).sort((a, b) => a.f.dep_utc.localeCompare(b.f.dep_utc));
+  const next = fs.filter(({ f }) => !isPast(f.dep_utc)), shown = all ? next : next.slice(0, 60);
+  const unknown = DATA.dests.filter((d) => destCat(d) === "nt").length;
+  $("#panel-body").innerHTML = `<div class="panel-head">
+      <div class="route-badges"><span class="route-code">${esc(origin.iata)}</span></div>
+      <h2>Departures</h2>
+      <div class="sub">From ${esc(origin.city)} · ${esc(shortDate($("#bar").date.value))} · local times</div>
+    </div>
+    <h3>${$("#bar").date.value === today() ? "Still to leave" : "Nonstop"} <span>${next.length} flight${next.length === 1 ? "" : "s"}</span></h3>
+    ${shown.map(({ d, f }) => `<button type="button" class="row dep" data-iata="${esc(d.iata)}"><span class="when">${t12(f.dep)}</span>` +
+      `<span class="dcity">${esc(d.city)} <small>${esc(d.iata)}</small></span><span class="fn-tag">${esc(f.flight_no)}</span></button>`).join("") ||
+      `<div class="empty">${fs.length ? "No more flights today." : "No flights with known times this day."}</div>`}
+    ${shown.length < next.length ? `<button type="button" class="chip" id="more">Show all ${next.length}</button>` : ""}
+    ${unknown ? `<div class="sub" style="margin-top:10px">Plus ${unknown} nonstop${unknown > 1 ? "s" : ""} with times not known.</div>` : ""}
+    <div class="note">${NOTE}</div>`;
+  $("#panel").scrollTop = 0;
+  $("#panel-body").querySelectorAll(".dep").forEach((b) => b.addEventListener("click", () => showDest(DATA.dests.find((x) => x.iata === b.dataset.iata))));
+  $("#more")?.addEventListener("click", () => { const y = $("#panel").scrollTop; openBoard(true); $("#panel").scrollTop = y; });
+  syncUrl();
+}
+$("#board").addEventListener("click", () => openBoard());
+$("#swap").addEventListener("click", () => { const d = openDest(); if (d) goReturn(d.iata); });
 $("#grab").addEventListener("click", () => $("#panel").classList.toggle("full"));
 function userClose() {
-  closePanel();
+  hidePanel();
   if ($("#bar").date.value !== today()) { $("#bar").date.value = today(); load(); }
+  updateBarInfo();
+  syncUrl();
 }
 $("#close").addEventListener("click", userClose);
 map.on("click", (e) => {
@@ -492,7 +637,7 @@ map.on("click", (e) => {
     let best = null, bd = 26;
     for (const d of DATA.dests) {
       if (!isVisible(d)) continue;
-      const p = map.latLngToContainerPoint([d.lat, d.lon]), dist = Math.hypot(p.x - e.containerPoint.x, p.y - e.containerPoint.y);
+      const p = map.latLngToContainerPoint(at(d)), dist = Math.hypot(p.x - e.containerPoint.x, p.y - e.containerPoint.y);
       if (dist < bd) { bd = dist; best = d; }
     }
     if (best) return openPanel(best);
@@ -500,36 +645,15 @@ map.on("click", (e) => {
   userClose();
 });
 
-// ---------------- origin input ----------------
-function resolveAirport(text) {
-  const t = (text || "").trim();
-  const m = t.match(/^([A-Za-z]{3})(\s*·.*)?$/);
-  if (m && AIRPORTS[m[1].toUpperCase()]) return m[1].toUpperCase();
-  const q = t.toLowerCase();
-  if (!q) return null;
-  const hits = Object.values(AIRPORTS).filter((a) => `${a.city} ${a.name}`.toLowerCase().includes(q));
-  hits.sort((a, b) => (b.weight || 0) - (a.weight || 0));
-  return hits[0]?.iata || null;
-}
-const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+const today = () => Engine.todayAt(origin?.iata);
 
-function goBarTo() {
-  const val = $("#bar").to.value.trim();
-  if (!val) { userClose(); if (DATA) updateBarInfo(); return; }
-  const hits = findDests(val);
-  if (!hits.length) { $("#bar-info").innerHTML = `<span class="stat-pill msg">No flights to "${esc(val)}"</span>`; return; }
-  updateBarInfo();
-  hits.sort((a, b) => (a.kind === b.kind ? (b.per_day || 0) - (a.per_day || 0) : a.kind === "nonstop" ? -1 : 1));
-  showDest(hits[0]);
-}
-$("#bar").addEventListener("submit", (e) => {
-  e.preventDefault();
-  if (document.activeElement === $("#bar").to) goBarTo();
-  else load();
+$("#bar").addEventListener("submit", (e) => e.preventDefault());
+$("#bar").date.addEventListener("change", () => {
+  const d = openDest();
+  if (!$("#bar").date.value) $("#bar").date.value = today();
+  load();
+  if (d) openPanel(DATA.dests.find((x) => x.iata === d.iata) || d); else syncUrl();
 });
-$("#bar").from.addEventListener("change", load);
-$("#bar").to.addEventListener("change", goBarTo);
-$("#bar").date.addEventListener("change", load);
 
 function ago(isoTime) {
   const m = Math.round((Date.now() - Date.parse(isoTime)) / 60000);
@@ -541,8 +665,6 @@ function applyData(data) {
   Engine.load(data);
   const aps = Engine.airports();
   AIRPORTS = Object.fromEntries(aps.map((a) => [a.iata, a]));
-  $("#airport-list").innerHTML = aps.filter((a) => a.timed > 0)
-    .map((a) => `<option value="${esc(a.iata)}">${esc(a.city)} · ${esc(a.name)}</option>`).join("");
   const showNote = () => { $("#data-note").textContent = `Updated ${ago(GENERATED_AT)}`; };
   showNote();
   clearInterval(applyData.t); applyData.t = setInterval(showNote, 60000);
@@ -552,65 +674,105 @@ function applyData(data) {
 async function checkForNewData() {
   try {
     const data = await fetchData();
-    if (data.generated_at !== GENERATED_AT) { applyData(data); if (origin) load(); }
+    if (data.generated_at === GENERATED_AT) return;
+    if (!$("#panel").hidden || document.activeElement?.matches("input")) return;  // don't pull the page away mid-read; next check gets it
+    applyData(data);
+    if (AIRPORTS[origin.iata]) load();
   } catch { /* offline: keep what we have */ }
 }
 
-// ---------------- front page: "Where do you want to go?" ----------------
+// ---------------- From / To pickers ----------------
 const go = $("#go");
-function fillDestList() {
-  $("#dest-list").innerHTML = DATA.dests.map((d) => `<option value="${esc(d.city)} (${esc(d.iata)})">${esc(d.country !== "US" ? d.country_name : d.name)}</option>`).join("");
-}
-function findDests(text) {
-  const t = text.trim(), q = t.toLowerCase();
-  if (!q) return [];
-  const code = t.match(/\(([A-Za-z]{3})\)\s*$/)?.[1] || (t.length === 3 ? t : null);
-  if (code) { const d = DATA.dests.find((x) => x.iata === code.toUpperCase()); if (d) return [d]; }
-  const city = DATA.dests.filter((d) => d.city.toLowerCase() === q);
-  if (city.length) return city;
-  const country = DATA.dests.filter((d) => d.country !== "US" && (d.country_name || "").toLowerCase() === q);
-  if (country.length) return country;
-  const starts = DATA.dests.filter((d) => d.city.toLowerCase().startsWith(q) || d.name.toLowerCase().includes(q));
-  if (starts.length) return starts;
-  return DATA.dests.filter((d) => (d.country_name || "").toLowerCase().includes(q) || d.city.toLowerCase().includes(q));
-}
+const fromText = (a) => `${a.city} (${a.iata})`;
+const byKind = (d) => (d.kind === "nonstop" ? 1000 + (d.per_day || 0) : d.kind === "onestop" ? 500 : 0);
 function showDest(d) {
   closeLanding();
-  if (!PHONE()) map.fitBounds([[origin.lat, origin.lon], [d.lat, d.lon]], { paddingTopLeft: [40, 90], paddingBottomRight: [430, 40], maxZoom: 6 });
+  if (!PHONE()) map.fitBounds([at(origin), at(d)], { paddingTopLeft: [40, 90], paddingBottomRight: [430, 40], maxZoom: 6 });
   openPanel(d);
 }
-go.addEventListener("submit", async (e) => {
+// Nearest airport to this device. The location is only used here, never sent anywhere.
+function nearest(done) {
+  if (!navigator.geolocation) return done(null, "Location isn't available");
+  navigator.geolocation.getCurrentPosition(({ coords: c }) => {
+    const r = Math.PI / 180;
+    const d = (a) => Math.acos(Math.min(1, Math.sin(c.latitude * r) * Math.sin(a.lat * r) + Math.cos(c.latitude * r) * Math.cos(a.lat * r) * Math.cos((a.lon - c.longitude) * r)));
+    done(starts().sort((a, b) => d(a) - d(b))[0]);
+  }, () => done(null, "Couldn't get your location"), { timeout: 10000, maximumAge: 600000 });
+}
+const starts = () => Object.values(AIRPORTS).filter((a) => a.weight > 0);   // everywhere Delta departs from
+const byName = (a, b) => a.city.localeCompare(b.city);
+const fromOpts = {
+  items: starts, rank: (a) => a.weight,
+  badge: (a) => `<span class="obadge">${a.weight} nonstop${a.weight > 1 ? "s" : ""}</span>`,
+  groups: () => {
+    const all = starts(), rec = recent().filter((c) => c !== origin?.iata).map((c) => AIRPORTS[c]);
+    const big = [...all].sort((a, b) => b.weight - a.weight).slice(0, 10);
+    return [{ title: "Recent", items: rec }, { title: "Biggest", items: big }, { title: `All ${all.length} airports`, items: all.sort(byName) }];
+  },
+  action: { label: "Nearest airport to me", run: nearest },
+  empty: (q) => `Delta doesn't fly from "${q}"`,
+};
+const toOpts = {
+  items: () => DATA?.dests || [], rank: byKind,
+  badge: (d) => (d.kind === "nonstop" ? `<span class="obadge ns">Nonstop</span>` : `<span class="obadge os">${stopsText(d)}</span>`),
+  groups: () => {
+    const all = [...(DATA?.dests || [])].sort(byName);
+    return [{ title: "Nonstop", items: all.filter((d) => d.kind === "nonstop") }, { title: "1 stop", items: all.filter((d) => d.kind === "onestop") }, { title: "2 stops", items: all.filter((d) => d.kind === "twostop") }];
+  },
+  empty: (q) => `No Delta flights from ${origin?.city || "here"} to "${q}"`,
+};
+Picker.attach($("#bar").from, { ...fromOpts, text: (a) => a.iata, onPick: (a) => {
+  const d = openDest();       // keep the destination if it can be reached from the new airport
+  if (a.iata !== origin.iata) setOrigin(a.iata, d?.iata);
+} });
+Picker.attach($("#bar").to, { ...toOpts, text: (d) => d.iata, onPick: showDest, onClear: userClose });
+Picker.attach(go.from, { ...fromOpts, text: fromText, onPick: (a) => { if (a.iata !== origin.iata) setOrigin(a.iata); go.to.value = ""; } });
+Picker.attach(go.to, { ...toOpts, text: fromText, onPick: showDest, keepText: true });
+
+// ---------------- front page: "Where do you want to go?" ----------------
+go.addEventListener("submit", (e) => {
   e.preventDefault();
-  const from = resolveAirport(go.from.value);
-  if (from && from !== origin?.iata) { $("#bar").from.value = from; await load(); fillDestList(); }
-  const hits = findDests(go.to.value);
-  const box = $("#choices");
-  if (hits.length === 1) { box.innerHTML = ""; return showDest(hits[0]); }
-  if (!hits.length) { box.innerHTML = `<div class="msg">No Delta flights from ${esc(origin.city)} to "${esc(go.to.value)}". Try a city or airport code.</div>`; return; }
-  hits.sort((a, b) => (a.kind === b.kind ? (b.per_day || 0) - (a.per_day || 0) : a.kind === "nonstop" ? -1 : 1));
-  box.innerHTML = hits.slice(0, 8).map((d, i) =>
-    `<button class="pick" data-i="${i}"><b>${esc(d.city)}</b><span class="pcode">${esc(d.iata)}</span><span class="pbadge ${d.kind === "nonstop" ? "ns" : "os"}">${d.kind === "nonstop" ? "Nonstop" : "1 stop"}</span></button>`
-  ).join("");
-  box.querySelectorAll(".pick").forEach((b) => b.addEventListener("click", () => showDest(hits[+b.dataset.i])));
+  if (!go.to.value.trim()) return closeLanding();
+  const hit = Picker.search(DATA.dests, go.to.value, byKind)[0];
+  if (hit) showDest(hit); else go.to.focus();
+});
+function showSavedTrips() {
+  const box = $("#saved"), trips = saved();
+  box.hidden = !trips.length;
+  box.innerHTML = `<span>Saved</span>` + trips.map((t) => { const [a, b] = t.split("-"); return `<button type="button" class="chip" data-trip="${t}" title="${esc(city(a))} to ${esc(city(b))}">${a} → ${b}</button>`; }).join("");
+}
+$("#saved").addEventListener("click", (e) => {
+  const t = e.target.closest("[data-trip]")?.dataset.trip.split("-");
+  if (!t) return;
+  closeLanding();
+  if (!setOrigin(...t)) say(`No route from ${t[0]} to ${t[1]} right now`);
 });
 function closeLanding() { $("#landing").hidden = true; }
 function openLanding() {
   userClose();
-  $("#landing").hidden = false; $("#choices").innerHTML = ""; go.to.value = "";
-  go.from.value = origin?.iata || "";
-  go.to.focus();
+  $("#landing").hidden = false;
+  go.to.value = "";
+  showSavedTrips();
 }
-$("#skip").addEventListener("click", closeLanding);
+$("#skip").addEventListener("click", () => { closeLanding(); syncUrl(); });
 $("#home").addEventListener("click", openLanding);
+document.addEventListener("keydown", (e) => {
+  if (e.target.matches("input") || e.metaKey || e.ctrlKey || e.altKey || !DATA) return;
+  if (e.key === "Escape" && !$("#panel").hidden) userClose();
+  if (e.key === "/") { e.preventDefault(); ($("#landing").hidden ? $("#bar").to : go.to).focus(); }
+});
+addEventListener("popstate", () => { if (DATA && !followUrl()) userClose(); });
 
 (async function boot() {
-  $("#bar").from.value = localStorage.getItem("home") || "ATL";
-  $("#bar").date.value = today();
-  syncDateHighlight();
-  try { applyData(await fetchData()); } catch (e) { $("#bar-info").textContent = e.message; return; }
-  await load();
-  go.from.value = origin.iata;
-  fillDestList();
+  try { applyData(await fetchData()); } catch (e) {
+    const msg = "Couldn't load flight data. Check your connection and reload.";
+    say(msg); $("#choices").innerHTML = `<div class="msg">${msg}</div>`;
+    return;
+  }
+  const home = stored("home");
+  load(AIRPORTS[home]?.weight ? home : "ATL");
+  showSavedTrips();
+  followUrl();
   setInterval(checkForNewData, 15 * 60000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) checkForNewData(); });
 })();

@@ -2,12 +2,15 @@
 
 Delta standby map.
 
-A map of everywhere Delta flies from your airport, for flying standby.
+A map of everywhere Delta flies from any airport it serves, for flying standby.
 Delta-operated flights only, free public data only, no prices.
 
+- **From / To**: search by city, code, state or country, or browse the full list. ⇄ swaps them.
+- **Departures**: every nonstop leaving that day, next one first.
+- **Links**: the address bar always matches what's open (`#ATL-LHR-2026-12-28`), so pages can be shared or saved.
 - **Hover a dot**: that day's flights there.
-- **Click a dot**: nonstop flights ("3 more after this" = your backups if you don't get on), plus
-  other ways to get there (change planes in X), rated good / okay / low for backup chances.
+- **Click a dot**: nonstop flights, plus other ways to get there (change planes in X).
+  Dates are local to the departure airport.
 
 Times are inferred from flights Delta actually flew, so always confirm in the Delta app.
 
@@ -42,7 +45,13 @@ Run it now: Actions tab → "Update data and publish site" → Run workflow.
 - `web/engine.js` does the routing in the browser: nonstops, 1–2-stop connections (≥50 min to
   connect, ≥90 min after customs, ≤10 h), backups later the same day, and alternatives grouped by
   connecting airport, ranked by flights per day on each leg.
-- `web/app.js` draws the map (Leaflet + OpenStreetMap).
+- `web/picker.js` is the From/To airport search.
+- `web/app.js` draws the map (Leaflet + Esri tiles).
+
+## Tests
+
+    node --test tests/web.test.js
+    .venv/bin/python -m unittest discover tests
 
 ## Run locally
 

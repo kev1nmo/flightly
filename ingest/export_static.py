@@ -41,15 +41,15 @@ def run(out: Path = OUT):
     last = con.execute("SELECT max(year*100+month) m FROM t100").fetchone()["m"] or 0
     cutoff = last - 100
     route_months = {}
-    for r in con.execute("SELECT DISTINCT origin, dest, month FROM t100 WHERE year*100+month > ? "
-                         "AND departures_performed >= 4", (cutoff,)):
+    for r in con.execute("SELECT origin, dest, month FROM t100 WHERE year*100+month > ? GROUP BY origin, dest, "
+                         "year, month HAVING min(sum(departures_performed), sum(departures_scheduled)) >= 4", (cutoff,)):
         route_months.setdefault(f"{r['origin']}-{r['dest']}", set()).add(r["month"])
     have = {f"{r[0]}-{r[1]}" for r in routes}
     route_months = {k: "".join(f"{m:x}" for m in sorted(v)) for k, v in route_months.items() if k in have and len(v) < 12}
 
     served = {p[1] for p in patterns} | {p[2] for p in patterns} | {r[0] for r in routes} | {r[1] for r in routes}
     airports = {r["iata"]: [r["name"], r["city"], r["country"], r["country_name"], round(r["lat"], 4),
-                            round(r["lon"], 4), r["timezone"]]
+                            round(r["lon"], 4), r["timezone"], r["region"] or ""]
                 for r in con.execute("SELECT * FROM airports") if r["iata"] in served}
 
     live_count = con.execute("SELECT count(*) c FROM live_obs").fetchone()["c"]
