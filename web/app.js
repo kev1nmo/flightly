@@ -554,7 +554,7 @@ function openPanel(d, start) {
   showSaved();
   save.addEventListener("click", () => {
     const rest = saved().filter((t) => t !== trip);
-    store("saved", (rest.length < saved().length ? rest : [trip, ...rest]).slice(0, 12).join(" "));
+    store("saved", (rest.length < saved().length ? rest : [trip, ...rest]).slice(0, 50).join(" "));
     showSaved();
   });
   body.querySelector("[data-act=return]").addEventListener("click", () => goReturn(d.iata));
@@ -597,33 +597,69 @@ async function share(d, btn) {
   setTimeout(() => { btn.textContent = "Share"; }, 2000);
 }
 
-// ---------------- departures board: every nonstop that day, next to leave first ----------------
-function openBoard(all) {
+// ---------------- saved trips list ----------------
+// One line on a saved trip: its next nonstop on the chosen day, or how many stops it takes.
+function tripInfo(from, to) {
+  const min = Engine.todayAt(from), picked = $("#bar").date.value, day = picked > min ? picked : min;
+  const d = Engine.mapView(from, day).dests.find((x) => x.iata === to);
+  if (!d) return "No route right now";
+  if (d.kind !== "nonstop") return d.kind === "onestop" ? "1 stop" : "2 stops";
+  if (!d.timed) return "Nonstop, time not known";
+  const f = d.flights.find((x) => !isPast(x.dep_utc)), when = day === min ? "today" : shortDate(day);
+  if (f) return `Next nonstop: ${t12(f.dep)} ${when}`;
+  return d.flights.length ? `No more nonstops ${when}` : `No nonstop ${when}`;
+}
+const savedOpen = () => !$("#panel").hidden && !!$("#panel-body .saved-list");
+function openSaved() {
   hidePanel();
-  $("#panel").hidden = false; document.body.classList.add("panel-open");
-  const fs = DATA.dests.flatMap((d) => d.flights.map((f) => ({ d, f }))).sort((a, b) => a.f.dep_utc.localeCompare(b.f.dep_utc));
-  const next = fs.filter(({ f }) => !isPast(f.dep_utc)), shown = all ? next : next.slice(0, 60);
-  const unknown = DATA.dests.filter((d) => destCat(d) === "nt").length;
-  $("#panel-body").innerHTML = `<div class="panel-head">
-      <div class="route-badges"><span class="route-code">${esc(origin.iata)}</span></div>
-      <h2>Departures</h2>
-      <div class="sub">From ${esc(origin.city)} · ${esc(shortDate($("#bar").date.value))} · local times</div>
-    </div>
-    <h3>${$("#bar").date.value === today() ? "Still to leave" : "Nonstop"} <span>${next.length} flight${next.length === 1 ? "" : "s"}</span></h3>
-    ${shown.map(({ d, f }) => `<button type="button" class="row dep" data-iata="${esc(d.iata)}"><span class="when">${t12(f.dep)}</span>` +
-      `<span class="dcity">${esc(d.city)} <small>${esc(d.iata)}</small></span><span class="fn-tag">${esc(f.flight_no)}</span></button>`).join("") ||
-      `<div class="empty">${fs.length ? "No more flights today." : "No flights with known times this day."}</div>`}
-    ${shown.length < next.length ? `<button type="button" class="chip" id="more">Show all ${next.length}</button>` : ""}
-    ${unknown ? `<div class="sub" style="margin-top:10px">Plus ${unknown} nonstop${unknown > 1 ? "s" : ""} with times not known.</div>` : ""}
-    <div class="note">${NOTE}</div>`;
+  $("#panel").hidden = false; $("#panel").classList.remove("full"); document.body.classList.add("panel-open");
+  const trips = saved();
+  $("#panel-body").innerHTML = `<div class="panel-head saved-list"><h2>Saved trips</h2></div>` +
+    (trips.map((t) => {
+      const [a, b] = t.split("-");
+      return `<div class="row trip"><button type="button" class="trip-open" data-trip="${t}"><b>${esc(city(a))} → ${esc(city(b))}</b>` +
+        `<small>${a} → ${b} · ${esc(tripInfo(a, b))}</small></button>` +
+        `<button type="button" class="trip-del" data-del="${t}" title="Remove" aria-label="Remove ${esc(city(a))} to ${esc(city(b))}">×</button></div>`;
+    }).join("") || `<div class="empty">Nothing saved yet. Open a trip and tap ☆ Save.</div>`);
   $("#panel").scrollTop = 0;
-  $("#panel-body").querySelectorAll(".dep").forEach((b) => b.addEventListener("click", () => showDest(DATA.dests.find((x) => x.iata === b.dataset.iata))));
-  $("#more")?.addEventListener("click", () => { const y = $("#panel").scrollTop; openBoard(true); $("#panel").scrollTop = y; });
   syncUrl();
 }
-$("#board").addEventListener("click", () => openBoard());
+function openTrip(t) {
+  const [a, b] = t.split("-");
+  closeLanding();
+  if (!setOrigin(a, b)) say(`No route from ${a} to ${b} right now`);
+}
+$("#panel-body").addEventListener("click", (e) => {
+  const open = e.target.closest("[data-trip]"), del = e.target.closest("[data-del]");
+  if (open) openTrip(open.dataset.trip);
+  if (del) { store("saved", saved().filter((t) => t !== del.dataset.del).join(" ")); openSaved(); }
+});
+$("#show-saved").addEventListener("click", () => { if (DATA) openSaved(); });
 $("#swap").addEventListener("click", () => { const d = openDest(); if (d) goReturn(d.iata); });
-$("#grab").addEventListener("click", () => $("#panel").classList.toggle("full"));
+// phone sheet: tap the handle to expand or shrink, or drag it up / down (down from half height closes it)
+{
+  const grab = $("#grab"), panel = $("#panel");
+  let from = null, moved = false;
+  grab.addEventListener("pointerdown", (e) => { from = { y: e.clientY, h: panel.offsetHeight }; moved = false; grab.setPointerCapture(e.pointerId); });
+  grab.addEventListener("pointermove", (e) => {
+    if (!from) return;
+    const dy = e.clientY - from.y;
+    if (Math.abs(dy) > 6) moved = true;
+    if (moved) { panel.classList.add("drag"); panel.style.height = `${Math.min(innerHeight - 74, Math.max(60, from.h - dy))}px`; }
+  });
+  const end = (e) => {
+    if (!from) return;
+    const dy = e.type === "pointerup" ? e.clientY - from.y : 0;
+    from = null;
+    panel.classList.remove("drag"); panel.style.height = "";
+    if (dy < -40) panel.classList.add("full");
+    else if (dy > 40 && panel.classList.contains("full") && dy < innerHeight * 0.45) panel.classList.remove("full");
+    else if (dy > 40) userClose();
+  };
+  grab.addEventListener("pointerup", end);
+  grab.addEventListener("pointercancel", end);
+  grab.addEventListener("click", () => { if (!moved) panel.classList.toggle("full"); });
+}
 function userClose() {
   hidePanel();
   if ($("#bar").date.value !== today()) { $("#bar").date.value = today(); load(); }
@@ -648,10 +684,11 @@ const today = () => Engine.todayAt(origin?.iata);
 
 $("#bar").addEventListener("submit", (e) => e.preventDefault());
 $("#bar").date.addEventListener("change", () => {
-  const d = openDest();
+  const d = openDest(), list = savedOpen();
   if (!$("#bar").date.value) $("#bar").date.value = today();
   load();
-  if (d) openPanel(DATA.dests.find((x) => x.iata === d.iata) || d); else syncUrl();
+  if (list) openSaved();
+  else if (d) openPanel(DATA.dests.find((x) => x.iata === d.iata) || d); else syncUrl();
 });
 
 function ago(isoTime) {
@@ -736,15 +773,13 @@ go.addEventListener("submit", (e) => {
   if (hit) showDest(hit); else go.to.focus();
 });
 function showSavedTrips() {
-  const box = $("#saved"), trips = saved();
+  const box = $("#saved"), trips = saved().slice(0, 6);   // the full list is under ★ Saved
   box.hidden = !trips.length;
   box.innerHTML = `<span>Saved</span>` + trips.map((t) => { const [a, b] = t.split("-"); return `<button type="button" class="chip" data-trip="${t}" title="${esc(city(a))} to ${esc(city(b))}">${a} → ${b}</button>`; }).join("");
 }
 $("#saved").addEventListener("click", (e) => {
-  const t = e.target.closest("[data-trip]")?.dataset.trip.split("-");
-  if (!t) return;
-  closeLanding();
-  if (!setOrigin(...t)) say(`No route from ${t[0]} to ${t[1]} right now`);
+  const t = e.target.closest("[data-trip]")?.dataset.trip;
+  if (t) openTrip(t);
 });
 function closeLanding() { $("#landing").hidden = true; }
 function openLanding() {
@@ -772,5 +807,9 @@ addEventListener("popstate", () => { if (DATA && !followUrl()) userClose(); });
   showSavedTrips();
   followUrl();
   setInterval(checkForNewData, 15 * 60000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) checkForNewData(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    if ($("#bar").date.value < today()) $("#bar").date.dispatchEvent(new Event("change"));   // reopened on a later day
+    checkForNewData();
+  });
 })();

@@ -6,7 +6,7 @@ A map of everywhere Delta flies from any airport it serves, for flying standby.
 Delta-operated flights only, free public data only, no prices.
 
 - **From / To**: search by city, code, state or country, or browse the full list. ⇄ swaps them.
-- **Departures**: every nonstop leaving that day, next one first.
+- **★ Saved**: your saved trips with their next nonstop (kept on your device only).
 - **Links**: the address bar always matches what's open (`#ATL-LHR-2026-12-28`), so pages can be shared or saved.
 - **Hover a dot**: that day's flights there.
 - **Click a dot**: nonstop flights, plus other ways to get there (change planes in X).

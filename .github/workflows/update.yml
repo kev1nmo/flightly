@@ -75,7 +75,7 @@ jobs:
       - name: Assemble site
         # version the file links so browsers load the new code right after each deploy
         run: |
-          cp web/app.js web/picker.js web/engine.js web/style.css site/
+          cp web/app.js web/picker.js web/engine.js web/style.css web/icon.png site/
           v=$(git rev-parse --short HEAD)
           sed -e "s/\(app\.js\|picker\.js\|engine\.js\|style\.css\)\"/\1?v=$v\"/g" web/index.html > site/index.html
           grep -o '[a-z]*\.\(js\|css\)?v=[0-9a-f]*' site/index.html

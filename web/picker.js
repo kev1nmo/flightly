@@ -72,7 +72,7 @@ const Picker = (() => {
     box.className = "pop"; box.id = id; box.hidden = true; box.setAttribute("role", "listbox");
     document.body.append(box);
     for (const [k, v] of Object.entries({ role: "combobox", "aria-expanded": "false", "aria-controls": id, "aria-autocomplete": "list",
-      autocomplete: "off", autocapitalize: "off", autocorrect: "off" })) input.setAttribute(k, v);
+      autocomplete: "off", autocapitalize: "off", autocorrect: "off", enterkeyhint: "go" })) input.setAttribute(k, v);
     let shown = [], at = -1, typed = false, before = "";
 
     const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -80,12 +80,14 @@ const Picker = (() => {
       `<span class="ocity">${esc(a.city)}<small>${esc(area(a))}</small></span>${opts.badge?.(a) || ""}</div>`;
 
     function place() {
-      const r = input.getBoundingClientRect(), vh = window.visualViewport?.height || innerHeight;
+      const r = input.getBoundingClientRect(), vv = window.visualViewport;
+      const top = vv?.offsetTop || 0, bottom = top + (vv?.height || innerHeight);   // what the on-screen keyboard leaves visible
       const width = Math.min(Math.max(r.width, 330), innerWidth - 16);
       box.style.width = `${width}px`;
       box.style.left = `${Math.max(8, Math.min(r.left, innerWidth - width - 8))}px`;
-      box.style.top = `${r.bottom + 6}px`;
-      box.style.maxHeight = `${Math.max(150, Math.min(400, vh - r.bottom - 18))}px`;
+      const below = bottom - r.bottom - 18, above = r.top - top - 14, up = below < 200 && above > below;
+      box.style.maxHeight = `${Math.max(120, Math.min(400, up ? above : below))}px`;
+      box.style.top = `${up ? r.top - 6 - box.offsetHeight : r.bottom + 6}px`;
     }
     function render() {
       const text = typed ? input.value : "";
@@ -161,7 +163,7 @@ const Picker = (() => {
       pick(shown[+el.dataset.i]);
     });
     addEventListener("resize", () => { if (!box.hidden) place(); });
-    window.visualViewport?.addEventListener("resize", () => { if (!box.hidden) place(); });
+    for (const ev of ["resize", "scroll"]) window.visualViewport?.addEventListener(ev, () => { if (!box.hidden) place(); });
     return { close };
   }
   return { attach, search, area, norm };

@@ -39,7 +39,11 @@ html, body {
   color: var(--ink);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: none;
 }
+button, summary, input, #grab { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+button, summary, #grab { -webkit-user-select: none; user-select: none; }
 
 /* ---------- colorful map ---------- */
 #map {
@@ -72,10 +76,10 @@ html, body {
   transition: background .15s, color .15s;
 }
 .leaflet-control-zoom a:last-child { border-bottom: 0 !important; }
-.leaflet-control-zoom a:hover {
+@media (hover: hover) { .leaflet-control-zoom a:hover {
   background: #fff !important;
   color: var(--blue) !important;
-}
+} }
 .leaflet-control-attribution {
   background: rgba(255, 255, 255, 0.72) !important;
   backdrop-filter: blur(6px);
@@ -171,7 +175,7 @@ html, body {
   cursor: pointer;
   transition: background .15s;
 }
-#bar .brand:hover { background: rgba(15, 23, 42, 0.05); }
+@media (hover: hover) { #bar .brand:hover { background: rgba(15, 23, 42, 0.05); } }
 #bar .sep {
   width: 1px;
   height: 22px;
@@ -200,10 +204,10 @@ html, body {
   background: rgba(255, 255, 255, 0.85);
   transition: border-color .15s, box-shadow .15s, background .15s;
 }
-#bar input:hover {
+@media (hover: hover) { #bar input:hover {
   border-color: #cbd5e1;
   background: #fff;
-}
+} }
 #bar input:focus {
   outline: none;
   border-color: var(--blue);
@@ -223,7 +227,7 @@ html, body {
   text-align: center;
 }
 #bar input[name=to] { width: 96px; font-weight: 600; }
-#swap, #board {
+#swap, #show-saved {
   font: inherit;
   font-size: 12.5px;
   font-weight: 600;
@@ -236,7 +240,7 @@ html, body {
   transition: background .15s;
 }
 #swap { padding: 5px 8px; margin: 0 -4px; }
-#swap:hover:not(:disabled), #board:hover { background: #dbeafe; }
+@media (hover: hover) { #swap:hover:not(:disabled), #show-saved:hover { background: #dbeafe; } }
 #swap:disabled { color: var(--subtle); background: none; border-color: var(--line); cursor: default; }
 
 /* ---------- airport picker ---------- */
@@ -260,7 +264,8 @@ html, body {
   border-radius: 9px;
   cursor: pointer;
 }
-.opt:hover, .opt.on { background: var(--blue-soft); }
+.opt.on { background: var(--blue-soft); }
+@media (hover: hover) { .opt:hover { background: var(--blue-soft); } }
 .opt.act { color: var(--blue-dark); font-weight: 600; font-size: 13.5px; }
 .ocode {
   width: 40px;
@@ -353,10 +358,10 @@ html, body {
   cursor: pointer;
   transition: opacity .15s, background .15s, border-color .15s, transform .1s;
 }
-.leg-item:hover {
+@media (hover: hover) { .leg-item:hover {
   background: #fff;
   border-color: var(--line);
-}
+} }
 .leg-item:active { transform: scale(0.97); }
 .leg-item.off {
   opacity: 0.4;
@@ -393,10 +398,10 @@ html, body {
   color: var(--muted);
   text-decoration: none;
 }
-#legend .src a:hover {
+@media (hover: hover) { #legend .src a:hover {
   color: var(--blue);
   text-decoration: underline;
-}
+} }
 .dot {
   display: inline-block;
   width: 9px;
@@ -456,11 +461,11 @@ html, body {
   transition: background .15s, color .15s, transform .15s;
   z-index: 3;
 }
-#close:hover {
+@media (hover: hover) { #close:hover {
   background: var(--line-soft);
   color: var(--ink);
   transform: scale(1.05);
-}
+} }
 
 .panel-head { margin-right: 40px; }
 .route-badges {
@@ -542,13 +547,16 @@ html, body {
   cursor: pointer;
   transition: background .15s, border-color .15s;
 }
-.acts button:hover { background: var(--blue-soft); border-color: var(--blue-border); color: var(--blue-dark); }
+@media (hover: hover) { .acts button:hover { background: var(--blue-soft); border-color: var(--blue-border); color: var(--blue-dark); } }
 
-/* departures board */
-.row.dep { font: inherit; display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; cursor: pointer; }
-.row.dep .when { width: 74px; flex-shrink: 0; }
-.dcity { flex: 1; min-width: 0; font-weight: 600; color: var(--ink-2); }
-.dcity small { color: var(--muted); font-size: 11px; }
+/* saved trips list */
+.row.trip { display: flex; align-items: center; padding: 0; }
+.row.trip button { font: inherit; background: none; border: 0; cursor: pointer; color: var(--ink-2); }
+.saved-list { padding-bottom: 14px; }
+.trip-open { flex: 1; min-width: 0; padding: 10px 11px; text-align: left; }
+.trip-open small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
+.row.trip .trip-del { padding: 10px 14px; font-size: 18px; color: var(--muted); }
+@media (hover: hover) { .row.trip .trip-del:hover { color: var(--red); } }
 
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) {
@@ -564,10 +572,10 @@ html, body {
   background: #fff;
   transition: border-color .15s, background .15s;
 }
-.row:hover {
+@media (hover: hover) { .row:hover {
   border-color: var(--line);
   background: #f8fafc;
-}
+} }
 .line {
   display: flex;
   justify-content: space-between;
@@ -629,10 +637,10 @@ sup { font-size: 10px; color: var(--red); font-weight: 700; margin-left: 1px; }
   overflow: hidden;
   transition: border-color .15s, box-shadow .15s;
 }
-.grp:hover {
+@media (hover: hover) { .grp:hover {
   border-color: var(--violet-border);
   box-shadow: 0 3px 12px rgba(139, 92, 246, 0.08);
-}
+} }
 .grp[open] {
   border-color: var(--violet-border);
   box-shadow: 0 4px 16px rgba(139, 92, 246, 0.1);
@@ -665,7 +673,7 @@ sup { font-size: 10px; color: var(--red); font-weight: 700; margin-left: 1px; }
   color: var(--ink);
   flex: 1;
 }
-.grp > summary:hover { background: var(--violet-soft); }
+@media (hover: hover) { .grp > summary:hover { background: var(--violet-soft); } }
 .grp[open] > summary {
   background: var(--violet-soft);
   border-bottom: 1px solid var(--violet-border);
@@ -780,11 +788,11 @@ sup { font-size: 10px; color: var(--red); font-weight: 700; margin-left: 1px; }
   cursor: pointer;
   transition: background .15s, transform .1s, border-color .15s;
 }
-.chip:hover {
+@media (hover: hover) { .chip:hover {
   background: #dbeafe;
   border-color: var(--blue);
   transform: translateY(-1px);
-}
+} }
 .week {
   display: flex;
   gap: 4px;
@@ -849,7 +857,7 @@ sup { font-size: 10px; color: var(--red); font-weight: 700; margin-left: 1px; }
   color: #fff;
 }
 .day.sel::after { background: #fff; }
-.day:hover { transform: translateY(-1px); filter: brightness(.97); }
+@media (hover: hover) { .day:hover { transform: translateY(-1px); filter: brightness(.97); } }
 .nav {
   font: inherit;
   font-size: 18px;
@@ -862,7 +870,7 @@ sup { font-size: 10px; color: var(--red); font-weight: 700; margin-left: 1px; }
   padding: 0;
   transition: background .15s;
 }
-.nav:hover:not(:disabled) { background: var(--blue-soft); }
+@media (hover: hover) { .nav:hover:not(:disabled) { background: var(--blue-soft); } }
 .nav:disabled { color: #cbd5e1; cursor: default; }
 
 /* ---------- map tooltips & labels ---------- */
@@ -1041,11 +1049,11 @@ sup { font-size: 10px; color: var(--red); font-weight: 700; margin-left: 1px; }
   box-shadow: 0 4px 14px rgba(29, 99, 237, 0.35);
   transition: transform .12s, box-shadow .15s, filter .15s;
 }
-#go button:hover {
+@media (hover: hover) { #go button:hover {
   filter: brightness(1.06);
   transform: translateY(-1px);
   box-shadow: 0 6px 18px rgba(29, 99, 237, 0.42);
-}
+} }
 #go button:active { transform: translateY(0); }
 #landing .from {
   display: inline-flex;
@@ -1111,12 +1119,26 @@ sup { font-size: 10px; color: var(--red); font-weight: 700; margin-left: 1px; }
   cursor: pointer;
   transition: color .15s, background .15s;
 }
-#skip:hover {
+@media (hover: hover) { #skip:hover {
   color: var(--blue);
   background: var(--blue-soft);
-}
+} }
 
 #grab { display: none; }
+
+/* ---------- touch screens ---------- */
+@media (hover: none) {
+  #bar input, #go input[name=to], #landing .from input { font-size: 16px; }   /* smaller text makes iPhones zoom in on tap */
+  button:active, summary:active, .opt:active { opacity: .6; }
+  #landing { overflow-y: auto; }
+  #landing .card { margin: auto 0; flex-shrink: 0; }
+  /* keep clear of the notch when held sideways; there are no zoom buttons on touch */
+  #bar { left: max(12px, env(safe-area-inset-left)); max-width: calc(100% - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)); }
+  #legend { left: max(12px, env(safe-area-inset-left)); }
+  #panel { right: max(12px, env(safe-area-inset-right)); }
+}
+
+@media (max-width: 950px) { body.panel-open #legend { display: none; } }   /* no room beside the panel */
 
 /* ---------- phone ---------- */
 @media (min-width: 701px) {
@@ -1137,10 +1159,16 @@ sup { font-size: 10px; color: var(--red); font-weight: 700; margin-left: 1px; }
   #bar label span { display: none; }
   #bar .field-to { flex: 1; min-width: 90px; }
   #bar .field-date { flex: 1; min-width: 118px; }
-  #swap { margin: 0 -2px; min-height: 34px; }
-  #board { padding: 3px 10px; font-size: 11.5px; }
-  .opt { padding: 11px 10px; }
-  .acts button { padding: 7px 12px; }
+  #swap { margin: 0 -2px; min-height: 36px; min-width: 36px; }
+  #show-saved { min-height: 36px; padding: 3px 12px; }
+  #bar input { min-height: 36px; }
+  #bar input[type=date] { -webkit-appearance: none; appearance: none; text-align: left; }
+  #bar input[type=date]::-webkit-date-and-time-value { text-align: left; }
+  /* blur over a moving map is slow on phones */
+  #bar, #legend, #panel, #landing .card { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(255, 255, 255, .97); }
+  .leaflet-tile-pane { filter: none; }
+  .opt { padding: 12px 10px; }
+  .acts button { padding: 9px 14px; }
   #bar input { font-size: 16px; padding: 5px 7px; } /* 16px avoids iOS zoom on focus */
   #bar input[name=from] { width: 60px; }
   #bar input[name=to] { width: 100%; min-width: 0; }
@@ -1152,12 +1180,13 @@ sup { font-size: 10px; color: var(--red); font-weight: 700; margin-left: 1px; }
     left: 8px;
     right: 8px;
     bottom: calc(10px + env(safe-area-inset-bottom));
+    width: auto;
     max-width: none;
     padding: 5px 8px;
     gap: 4px 5px;
     border-radius: 12px;
   }
-  .leg-item { font-size: 10.5px; padding: 3px 7px 3px 5px; gap: 4px; }
+  .leg-item { font-size: 11px; padding: 7px 8px 7px 6px; gap: 4px; }
   #data-note { display: none; }
   #legend .src { display: none; }
   body.panel-open #legend { display: none; }
@@ -1171,6 +1200,7 @@ sup { font-size: 10px; color: var(--red); font-weight: 700; margin-left: 1px; }
     width: 100%;
     max-width: none;
     height: 55vh;
+    height: 55dvh;   /* the part Safari's own bars leave visible */
     padding: 8px 16px calc(24px + env(safe-area-inset-bottom));
     box-shadow: 0 -10px 30px rgba(15, 23, 42, 0.18);
     border-radius: 20px 20px 0 0;
@@ -1183,13 +1213,15 @@ sup { font-size: 10px; color: var(--red); font-weight: 700; margin-left: 1px; }
     from { opacity: 0; transform: translateY(28px); }
     to { opacity: 1; transform: translateY(0); }
   }
-  #panel.full { height: calc(100vh - 74px - env(safe-area-inset-top)); }
+  #panel.full { height: calc(100vh - 74px - env(safe-area-inset-top)); height: calc(100dvh - 74px - env(safe-area-inset-top)); }
+  #panel.drag { transition: none; }
   #grab {
     display: block;
     position: sticky;
     top: -8px;
     margin: -8px -16px 4px;
-    height: 24px;
+    height: 30px;
+    touch-action: none;
     cursor: pointer;
     background: rgba(255, 255, 255, 0.96);
     border-radius: 20px 20px 0 0;
@@ -1206,18 +1238,18 @@ sup { font-size: 10px; color: var(--red); font-weight: 700; margin-left: 1px; }
     border-radius: 3px;
     background: #cbd5e1;
   }
-  #close { top: 14px; }
+  #close { top: 14px; width: 38px; height: 38px; }
   #panel h2 { font-size: 18px; }
   .when { font-size: 15px; }
   .grp > summary { padding: 11px 12px; }
-  .day { padding: 6px 0 5px; }
-  .nav { width: 26px; }
+  .day { padding: 9px 0 8px; }
+  .nav { width: 32px; }
 
   #landing {
     align-items: flex-start;
-    padding-top: calc(11vh + env(safe-area-inset-top));
+    padding-top: calc(7vh + env(safe-area-inset-top));
   }
-  #landing .card { padding: 26px 20px 18px; }
+  #landing .card { padding: 26px 20px 18px; margin: 0; }   /* near the top, so the keyboard doesn't cover it */
   #landing h1 { font-size: 23px; }
   #landing .from input { font-size: 16px; width: 190px; }
 }
