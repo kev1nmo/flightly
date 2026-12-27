@@ -140,7 +140,6 @@ function load(code = origin.iata) {
   destCache.clear();
   $("#bar").from.value = code;
   go.from.value = fromText(origin);
-  store("home", code);
   syncDateHighlight();
   hidePanel();
   draw();
@@ -769,8 +768,7 @@ addEventListener("popstate", () => { if (DATA && !followUrl()) userClose(); });
     say(msg); $("#choices").innerHTML = `<div class="msg">${msg}</div>`;
     return;
   }
-  const home = stored("home");
-  load(AIRPORTS[home]?.weight ? home : "ATL");
+  load("ATL");
   showSavedTrips();
   followUrl();
   setInterval(checkForNewData, 15 * 60000);
